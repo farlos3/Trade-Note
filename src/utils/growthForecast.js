@@ -447,7 +447,8 @@ function sampleCdfIndex(cdf, u) {
 
 /**
  * Project future equity growth from actual daily results using:
- * 1) A deterministic expected trajectory (Compound % or Fixed $/day, using Mean / Median / Recent pace)
+ * 1) The forecast line = the P50 path of the simulation below (Compound % or Fixed $/day;
+ *    All days or Recent-weighted sampling), so it can never leave its own P10–P90 band
  * 2) A deterministic seeded Stationary Block Bootstrap simulation (P10 / P50 / P90 confidence fan
  *    plus pathwise P50/P90 Max Drawdown) preserving winning/losing streaks, actual trading-day
  *    frequency (`activeDayRatio`), exponential time-weighting for `recent` pace, and optional fixed
@@ -496,9 +497,7 @@ export function buildGrowthForecast({
     // Pick central tendency pace for expected trajectory.
     // Compounding multiplies (1 + r), so expected growth aligns with geometric mean (log-return average),
     // avoiding arithmetic-mean overstatement on volatile histories.
-    const pacePct = paceBasis === 'median'
-        ? (summary.medianPct ?? summary.geoMeanPct ?? summary.meanPct ?? 0)
-        : paceBasis === 'recent'
+    const pacePct = paceBasis === 'recent'
             ? (effectiveMode === 'compound'
                 ? (summary.recentGeoMeanPct ?? summary.recentMeanPct ?? summary.geoMeanPct ?? 0)
                 : (summary.recentMeanPct ?? summary.meanPct ?? 0))
@@ -506,46 +505,14 @@ export function buildGrowthForecast({
                 ? (summary.geoMeanPct ?? summary.meanPct ?? 0)
                 : (summary.meanPct ?? 0))
 
-    const paceDollar = paceBasis === 'median'
-        ? summary.medianNet
-        : paceBasis === 'recent'
-            ? summary.recentMeanNet
-            : summary.meanNet
+    const paceDollar = paceBasis === 'recent' ? summary.recentMeanNet : summary.meanNet
 
-    // Expected deterministic trajectory
-    const expectedEquity = []
-    const expectedCum = []
-    let expBal = startBal
-    let expCum = 0
+    /* The forecast line is the median path of the simulation below, not a pace
+       compounded on its own: a pace from a few days (e.g. +28%/day from 3 days)
+       compounded for months ran far above the P90 of the very same history. */
     let totalCostDrag = 0
-    const dailyFactor = effectiveMode === 'compound'
-        ? Math.pow(Math.max(1e-6, 1 + pacePct / 100), activeRatio)
-        : 1
-
+    for (let t = 0; t < futureWeekdays.length; t++) totalCostDrag += costPerCalDay * calDeltas[t]
     const goal = Number(goalBalance) > 0 ? Number(goalBalance) : null
-    let expectedGoalEta = null
-    if (goal && startBal >= goal) {
-        expectedGoalEta = { tradingDays: 0, date: formatIso(startDay), already: true }
-    }
-
-    for (let t = 0; t < futureWeekdays.length; t++) {
-        const costHere = costPerCalDay * calDeltas[t]
-        totalCostDrag += costHere
-        if (effectiveMode === 'compound') {
-            const nextBal = Math.max(0, expBal * dailyFactor - costHere)
-            expCum += nextBal - expBal
-            expBal = nextBal
-        } else {
-            const gain = paceDollar * activeRatio - costHere
-            expCum += gain
-            expBal += gain
-        }
-        expectedEquity.push(round(expBal))
-        expectedCum.push(round(expCum))
-        if (goal && !expectedGoalEta && expBal >= goal) {
-            expectedGoalEta = { tradingDays: t + 1, date: futureWeekdays[t], already: false }
-        }
-    }
 
     // Stationary Block Bootstrap over full chronological pool:
     // - Keeps all historical days so tail loss risk is never silently discarded
@@ -581,6 +548,7 @@ export function buildGrowthForecast({
         let maxDdPct = 0
         let hitGoal = goal != null && startBal >= goal
         let blockIdx = -1
+        let ruined = false
 
         for (let t = 0; t < K; t++) {
             const costHere = costPerCalDay * calDeltas[t]
@@ -597,8 +565,11 @@ export function buildGrowthForecast({
                     bal = bal + sample.net - costHere
                 }
             } else if (costHere > 0) {
-                bal = effectiveMode === 'compound' ? Math.max(0, bal - costHere) : bal - costHere
+                bal -= costHere
             }
+            // Ruin is final. Only when a balance is known: without one the fixed-$
+            // mode tracks P&L from 0, which may legitimately go negative.
+            if (startBal > 0 && (bal <= 0 || ruined)) { bal = 0; ruined = true }
 
             if (bal > peakBal) {
                 peakBal = bal
@@ -637,6 +608,17 @@ export function buildGrowthForecast({
         p10Cum[t] = round(q10 - startBal)
         p50Cum[t] = round(q50 - startBal)
         p90Cum[t] = round(q90 - startBal)
+    }
+
+    const expectedEquity = p50Equity
+    const expectedCum = p50Cum
+    let expectedGoalEta = null
+    if (goal) {
+        if (startBal >= goal) expectedGoalEta = { tradingDays: 0, date: formatIso(startDay), already: true }
+        else {
+            const t = expectedEquity.findIndex((v) => v >= goal)
+            if (t >= 0) expectedGoalEta = { tradingDays: t + 1, date: futureWeekdays[t], already: false }
+        }
     }
 
     let planEquity = null

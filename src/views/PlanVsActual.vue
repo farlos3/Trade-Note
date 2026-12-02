@@ -106,13 +106,14 @@ const FORECAST_MODES = [
     { id: 'compound', label: 'Compound (%)' },
     { id: 'linear', label: 'Fixed ($/day)' },
 ]
-const forecastMode = ref(localStorage.getItem('planForecastMode') || 'compound')
-if (!FORECAST_MODES.some((m) => m.id === forecastMode.value)) forecastMode.value = 'compound'
-watch(forecastMode, (v) => localStorage.setItem('planForecastMode', v))
+// Fixed $ by default: lots are sized by hand, not by balance, so a day's % loss on a
+// tiny balance must not be replayed on today's balance. (New key: resets old 'compound'.)
+const forecastMode = ref(localStorage.getItem('planForecastModeV2') || 'linear')
+if (!FORECAST_MODES.some((m) => m.id === forecastMode.value)) forecastMode.value = 'linear'
+watch(forecastMode, (v) => localStorage.setItem('planForecastModeV2', v))
 
 const PACE_BASES = [
-    { id: 'mean', label: 'Average' },
-    { id: 'median', label: 'Median' },
+    { id: 'mean', label: 'All days' },
     { id: 'recent', label: 'Recent' },
 ]
 const paceBasis = ref(localStorage.getItem('planForecastPace') || 'mean')
@@ -241,7 +242,6 @@ const paceScenarios = computed(() => {
     if (!summary.value) return []
     const curBal = balanceNow.value != null ? balanceNow.value : (start.value || 0)
     return [
-        { id: 'median', label: 'Median pace', hint: 'Typical day (ignores outliers)' },
         { id: 'mean', label: 'Average pace', hint: 'Mean of selected period' },
         { id: 'recent', label: `Recent (${summary.value.recentCount}d)`, hint: 'Latest trading momentum' },
     ].map((item) => {
@@ -341,14 +341,12 @@ const planAtForecastEnd = computed(() => {
 const activePacePct = computed(() => {
     if (forecast.value?.effectiveMode === 'compound') return forecast.value.pacePct
     if (!summary.value) return null
-    if (paceBasis.value === 'median') return summary.value.medianPct
     if (paceBasis.value === 'recent') return summary.value.recentMeanPct
     return summary.value.meanPct
 })
 
 const activePaceDollar = computed(() => {
     if (!summary.value) return null
-    if (paceBasis.value === 'median') return summary.value.medianNet
     if (paceBasis.value === 'recent') return summary.value.recentMeanNet
     return summary.value.meanNet
 })
@@ -387,6 +385,8 @@ watch(yScale, (v) => localStorage.setItem('planVsActualYScale', v))
 
 const symlog = (v) => (v == null ? null : Math.sign(v) * Math.log10(1 + Math.abs(v)))
 const symlogInv = (y) => Math.sign(y) * (Math.pow(10, Math.abs(y)) - 1)
+// Axis labels only: ticks sit at whole powers, so show 10/100/1,000 (the exact value is one less).
+const symlogTick = (y) => Math.sign(y) * Math.pow(10, Math.abs(y))
 
 const chartTitle = computed(
     () => (CHART_MODES.find((m) => m.value === chartMode.value) || CHART_MODES[0]).title,
@@ -536,7 +536,7 @@ function renderChart() {
                 axisLabel: {
                     color: INK_MUTED,
                     fontSize: 10,
-                    formatter: (v) => Math.round(useSym ? symlogInv(v) : v).toLocaleString(),
+                    formatter: (v) => Math.round(useSym ? symlogTick(v) : v).toLocaleString(),
                 },
             },
             dataZoom: [
@@ -570,7 +570,6 @@ function renderChart() {
     const rawActual = [...histRaw, ...nullFutSuffix]
     const rawExpected = [...nullHistPrefix, anchorVal, ...(isCum ? fc.expectedCum.map((v) => v + cumOffset) : fc.expectedEquity)]
     const rawP10 = [...nullHistPrefix, anchorVal, ...(isCum ? fc.p10Cum.map((v) => v + cumOffset) : fc.p10Equity)]
-    const rawP50 = [...nullHistPrefix, anchorVal, ...(isCum ? fc.p50Cum.map((v) => v + cumOffset) : fc.p50Equity)]
     const rawP90 = [...nullHistPrefix, anchorVal, ...(isCum ? fc.p90Cum.map((v) => v + cumOffset) : fc.p90Equity)]
 
     // Optional Plan target curve across history + future
@@ -587,7 +586,6 @@ function renderChart() {
     }
 
     const p10Tx = txArr(rawP10)
-    const p50Tx = txArr(rawP50)
     const p90Tx = txArr(rawP90)
 
     const todayMark = {
@@ -639,16 +637,6 @@ function renderChart() {
                 z: 2,
             },
             {
-                name: 'Median (P50)',
-                type: 'line',
-                data: p50Tx,
-                showSymbol: false,
-                smooth: false,
-                lineStyle: { color: P50_COLOR, width: 1.5, type: 'dotted', opacity: 0.85 },
-                itemStyle: { color: P50_COLOR },
-                z: 2,
-            },
-            {
                 name: 'Conservative (P10)',
                 type: 'line',
                 data: p10Tx,
@@ -689,7 +677,7 @@ function renderChart() {
             z: 4,
         },
         {
-            name: `Forecast (${PACE_BASES.find((b) => b.id === paceBasis.value)?.label || 'Expected'})`,
+            name: `Forecast (P50, ${PACE_BASES.find((b) => b.id === paceBasis.value)?.label || 'All days'})`,
             type: 'line',
             smooth: true,
             data: txArr(rawExpected),
@@ -718,12 +706,11 @@ function renderChart() {
         }
     }
 
-    const forecastSeriesName = `Forecast (${PACE_BASES.find((b) => b.id === paceBasis.value)?.label || 'Expected'})`
+    const forecastSeriesName = `Forecast (P50, ${PACE_BASES.find((b) => b.id === paceBasis.value)?.label || 'All days'})`
     const rawMap = {
         Actual: rawActual,
         [forecastSeriesName]: rawExpected,
         'Optimistic (P90)': rawP90,
-        'Median (P50)': rawP50,
         'Conservative (P10)': rawP10,
         'Plan target': rawPlan,
     }
@@ -786,7 +773,7 @@ function renderChart() {
                 color: INK_MUTED,
                 fontSize: 10,
                 formatter: (v) => {
-                    const raw = useSym ? symlogInv(v) : v
+                    const raw = useSym ? symlogTick(v) : v
                     return Math.abs(raw) >= 1e6 ? fmtCompact(raw, 1) : Math.round(raw).toLocaleString()
                 },
             },
@@ -962,7 +949,7 @@ watch([equity, forecast, chartMode, yScale, showBand, showPlanOverlay, paceBasis
                     </div>
 
                     <div class="statTile">
-                        <div class="statLabel">Projected (+{{ forecast.months }}M)</div>
+                        <div class="statLabel" title="Median (P50) of 1,000 simulated paths">Projected P50 (+{{ forecast.months }}M)</div>
                         <div class="statValue" v-bind:class="pnlClass(forecast.expectedGain)">
                             {{ fmtCompact(forecast.endExpected) }}
                         </div>
