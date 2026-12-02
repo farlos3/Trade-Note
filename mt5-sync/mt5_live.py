@@ -166,7 +166,7 @@ def main():
     last_balance = None
     last_trigger_at = 0.0
     TRIGGER_COOLDOWN_S = 10   # closing a basket fires several times in a row
-    ea_checked = False        # install/update the chart stats EA once the terminal is reachable
+    ea_checked = False        # install/update the MQL5 tools once the terminal is reachable
     try:
         while True:
             try:
@@ -199,7 +199,7 @@ def main():
                             if msg:
                                 log(msg)
                         except Exception as e:  # noqa: BLE001 - the EA is optional, the feed is not
-                            log(f"Stats EA install skipped: {e}")
+                            log(f"MQL5 tools install skipped: {e}")
                     r = session.post(url, headers=headers, json=snap, timeout=5)
                     if r.status_code != 200:
                         if last_err != f"http{r.status_code}":

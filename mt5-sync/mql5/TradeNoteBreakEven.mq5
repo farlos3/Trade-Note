@@ -26,10 +26,11 @@
 //|                                                                   |
 //|  Read-only: reads positions, symbol properties and deal history,   |
 //|  and draws. It cannot place, modify or close an order -- being an  |
-//|  indicator rather than an EA is the point, not an accident.        |
+//|  indicator rather than an EA is the point, not an accident: it     |
+//|  shares the chart with a trading EA (e.g. ZoneLock).               |
 //+------------------------------------------------------------------+
 #property copyright "TradeNote"
-#property version   "1.07"
+#property version   "1.11"
 #property strict
 #property indicator_chart_window
 #property indicator_buffers 0
@@ -71,6 +72,7 @@ input color  PlanColor              = clrDeepSkyBlue; // what-if lines
 #define PLAN_BE_NAME   PREFIX "plan_be"
 #define PLAN_DEAD_NAME PREFIX "plan_dead"
 
+
 // Entry commission is charged on the position's DEALS, not on the position, so it
 // costs a history lookup to read. It also cannot change once the position is open,
 // so each position is looked up once and remembered -- without this the indicator
@@ -110,40 +112,6 @@ double EntryCommission(const ulong posId)
    return total;
 }
 
-//+------------------------------------------------------------------+
-//| One pip in price terms, matching how the journal counts them      |
-//| (src/utils/addOrder.js): a pip is ten points on the 3- and        |
-//| 5-digit quotes brokers pad, and the point itself everywhere else  |
-//| -- so gold moves in 0.01 pips and EURUSD in 0.0001.               |
-//+------------------------------------------------------------------+
-double PipSize(const string sym)
-{
-   int    digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
-   double point  = SymbolInfoDouble(sym, SYMBOL_POINT);
-   return (digits == 3 || digits == 5) ? point * 10.0 : point;
-}
-
-//+------------------------------------------------------------------+
-//| The whole calculation, in one pass over the open positions.       |
-//|                                                                   |
-//| Every position on the symbol is worth a straight line in the      |
-//| closing price, so the basket is one too, and the break-even is    |
-//| just where that line crosses zero -- no search, no iteration.     |
-//|                                                                   |
-//| Working in the BID, with the ASK carried as bid+spread, because    |
-//| that is how the two sides actually close: a long is closed at the  |
-//| bid, a short at the ask. Treating both as one price would put the  |
-//| answer out by the spread on every hedged lot.                      |
-//|                                                                   |
-//|   long  i:  P&L = (bid - open_i)         * vol_i * valuePerPrice   |
-//|   short i:  P&L = (open_i - bid - spread) * vol_i * valuePerPrice  |
-//|                                                                   |
-//| Summed:  P&L(bid) = valuePerPrice * (bid * net + K) + costs        |
-//| so       bid_BE   = -(K + costs / valuePerPrice) / net             |
-//|                                                                   |
-//| `net` is signed lots. At zero the basket is perfectly hedged: its  |
-//| P&L is the same at every price, so there is no break-even to draw  |
-//| and saying so is the honest answer.                                |
 //+------------------------------------------------------------------+
 struct BasketState
 {
@@ -231,6 +199,40 @@ bool ReadBasket(const string sym, BasketState &out)
    return true;
 }
 
+//+------------------------------------------------------------------+
+//| One pip in price terms, matching how the journal counts them      |
+//| (src/utils/addOrder.js): a pip is ten points on the 3- and        |
+//| 5-digit quotes brokers pad, and the point itself everywhere else  |
+//| -- so gold moves in 0.01 pips and EURUSD in 0.0001.               |
+//+------------------------------------------------------------------+
+double PipSize(const string sym)
+{
+   int    digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+   double point  = SymbolInfoDouble(sym, SYMBOL_POINT);
+   return (digits == 3 || digits == 5) ? point * 10.0 : point;
+}
+
+//+------------------------------------------------------------------+
+//| The whole calculation, in one pass over the open positions.       |
+//|                                                                   |
+//| Every position on the symbol is worth a straight line in the      |
+//| closing price, so the basket is one too, and the break-even is    |
+//| just where that line crosses zero -- no search, no iteration.     |
+//|                                                                   |
+//| Working in the BID, with the ASK carried as bid+spread, because    |
+//| that is how the two sides actually close: a long is closed at the  |
+//| bid, a short at the ask. Treating both as one price would put the  |
+//| answer out by the spread on every hedged lot.                      |
+//|                                                                   |
+//|   long  i:  P&L = (bid - open_i)         * vol_i * valuePerPrice   |
+//|   short i:  P&L = (open_i - bid - spread) * vol_i * valuePerPrice  |
+//|                                                                   |
+//| Summed:  P&L(bid) = valuePerPrice * (bid * net + K) + costs        |
+//| so       bid_BE   = -(K + costs / valuePerPrice) / net             |
+//|                                                                   |
+//| `net` is signed lots. At zero the basket is perfectly hedged: its  |
+//| P&L is the same at every price, so there is no break-even to draw  |
+//| and saying so is the honest answer.                                |
 //+------------------------------------------------------------------+
 //| The DEAD POINT: where the broker's stop-out fires.                |
 //|                                                                   |

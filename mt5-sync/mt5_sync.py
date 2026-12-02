@@ -437,45 +437,61 @@ class NativeBackend:
                 out["message"] = f"Filled {volume} {sym} at {out['price']}."
         return out
 
-    def install_ea(self, name="TradeNoteBreakEven", kind="Indicators"):
-        """Copy mql5/<name>.mq5 into the terminal's MQL5/<kind>/TradeNote and compile
-        it with the terminal's own MetaEditor, so a `git pull` + agent restart is all
-        an update needs. Skipped when the installed copy is already identical and
-        compiled. Returns a status line for the log."""
+    # Installed into the terminal by the live agent: (file, MQL5 folder).
+    MQL5_TOOLS = (("TradeNoteBreakEven", "Indicators"), ("TradeNoteSetBreakEven", "Scripts"))
+    MQL5_RETIRED = ("TradeNoteStats", "TradeNoteBreakEvenButton",
+                    "TradeNoteBreakEvenHelper", "TradeNoteBasket")   # merged into / dropped beside TradeNoteBreakEven
+
+    def install_ea(self):
+        """Copy mt5-sync/mql5's tools into the terminal's MQL5/<folder>/TradeNote and
+        compile them with the terminal's own MetaEditor, so `git pull` + an agent
+        restart is the whole update. A tool already identical and compiled is
+        skipped. Returns a status line for the log."""
         ti = mt5.terminal_info()
         if ti is None:
             return None
-        src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mql5", name + ".mq5")
-        # TradeNoteStats (first an EA, then an indicator) is now part of this panel.
-        # Two copies on one chart wrote the same labels at different heights and the
-        # panel flickered between them, so the retired copies are removed.
-        for folder in ("Experts", "Indicators"):
-            for ext in (".mq5", ".ex5", ".log"):
-                old = os.path.join(ti.data_path, "MQL5", folder, "TradeNote", "TradeNoteStats" + ext)
-                if os.path.exists(old):
-                    os.remove(old)
-        dst_dir = os.path.join(ti.data_path, "MQL5", kind, "TradeNote")
-        dst = os.path.join(dst_dir, name + ".mq5")
-        ex5 = dst[:-4] + ".ex5"
-        with open(src, "rb") as f:
-            code = f.read()
-        if os.path.exists(dst) and os.path.exists(ex5):
-            with open(dst, "rb") as f:
-                if f.read() == code:
-                    return f"{name} EA up to date."
-        os.makedirs(dst_dir, exist_ok=True)
-        with open(dst, "wb") as f:
-            f.write(code)
+        here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mql5")
+        mql5 = os.path.join(ti.data_path, "MQL5")
+        # Retired copies: two of them on one chart drew the same labels at different
+        # heights and the panel flickered, so they are removed.
+        for folder in ("Experts", "Indicators", "Scripts"):
+            for name in self.MQL5_RETIRED:
+                for ext in (".mq5", ".ex5", ".log", ".mqh"):
+                    old = os.path.join(mql5, folder, "TradeNote", name + ext)
+                    if os.path.exists(old):
+                        os.remove(old)
         editor = os.path.join(ti.path, "metaeditor64.exe")
-        if not os.path.exists(editor):
-            return f"{name}.mq5 copied to {dst_dir}, but MetaEditor was not found: compile it there with F7."
-        if os.path.exists(ex5):
-            os.remove(ex5)   # so a failed compile cannot pass for the old build
-        subprocess.run([editor, f"/compile:{dst}", f"/log:{dst[:-4]}.log"], timeout=120,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        if not os.path.exists(ex5):
-            return f"{name} EA did not compile; see {dst[:-4]}.log"
-        return f"{name} installed: Navigator > {'Expert Advisors' if kind == 'Experts' else kind} > TradeNote > {name}."
+        status = []
+        for name, folder in self.MQL5_TOOLS:
+            dst_dir = os.path.join(mql5, folder, "TradeNote")
+            os.makedirs(dst_dir, exist_ok=True)
+            changed = False
+            for fname in (name + ".mq5",):
+                with open(os.path.join(here, fname), "rb") as f:
+                    code = f.read()
+                dst = os.path.join(dst_dir, fname)
+                if os.path.exists(dst):
+                    with open(dst, "rb") as f:
+                        if f.read() == code:
+                            continue
+                with open(dst, "wb") as f:
+                    f.write(code)
+                changed = True
+            src = os.path.join(dst_dir, name + ".mq5")
+            ex5 = src[:-4] + ".ex5"
+            if not changed and os.path.exists(ex5):
+                status.append(f"{name} up to date")
+                continue
+            if not os.path.exists(editor):
+                status.append(f"{name} copied; compile it with F7 (MetaEditor not found)")
+                continue
+            if os.path.exists(ex5):
+                os.remove(ex5)   # so a failed compile cannot pass for the old build
+            subprocess.run([editor, f"/compile:{src}", f"/log:{src[:-4]}.log"], timeout=120,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            status.append(f"{name} installed ({folder}/TradeNote)" if os.path.exists(ex5)
+                          else f"{name} did not compile; see {src[:-4]}.log")
+        return "MQL5 tools: " + "; ".join(status)
 
     def refresh(self):
         """No-op: every read queries the terminal directly, so the data is never
