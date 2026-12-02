@@ -20,12 +20,16 @@
 //|  recovery order you are considering and it draws where the         |
 //|  break-even and the dead point would move if you opened it now.    |
 //|                                                                   |
+//|  Below that, TODAY's STATS: Trades / Profit / Lot (the day in the |
+//|  trade tz, trades counted on close) -- one panel, so the two never |
+//|  overlap or fight.                                                 |
+//|                                                                   |
 //|  Read-only: reads positions, symbol properties and deal history,   |
 //|  and draws. It cannot place, modify or close an order -- being an  |
 //|  indicator rather than an EA is the point, not an accident.        |
 //+------------------------------------------------------------------+
 #property copyright "TradeNote"
-#property version   "1.06"
+#property version   "1.07"
 #property strict
 #property indicator_chart_window
 #property indicator_buffers 0
@@ -40,9 +44,12 @@ input bool   ShowPanel          = true;      // numbers in the chart corner
 // MT5's own corner numbering is NOT left-to-right (0 upper-left, 1 LOWER-left,
 // 2 lower-right, 3 upper-right), so the choice is a named enum, not a number.
 enum PanelSideEnum { PANEL_RIGHT = 0, PANEL_LEFT = 1 };
-input PanelSideEnum PanelSide   = PANEL_RIGHT;   // which side of the chart the numbers sit on
+input PanelSideEnum PanelSide   = PANEL_LEFT;    // which side of the chart the numbers sit on
 input int    PanelXDistance     = 14;        // panel offset from that corner, px
 input int    PanelYDistance     = 95;        // below the One Click Trading panel
+input bool   ShowStats          = true;      // today's Trades / Profit / Lot under the break-even rows
+input int    TradeTzUtcOffset   = 7;         // stats: trade timezone, hours from UTC (Bangkok = 7)
+input bool   StatsOnlyThisSymbol = false;    // stats: only this chart's symbol
 input int    PanelFontSize      = 11;        // panel text size
 input double PanelLineSpacing   = 1.5;       // row height as a multiple of the text height
 input bool   ShowDeadPoint      = true;      // also draw the stop-out ("dead") price
@@ -466,7 +473,7 @@ string Away(const double price, const double bid, const double point)
 
 void ClearPanel(const int fromRow)
 {
-   for(int row = fromRow; row < 14; row++)
+   for(int row = fromRow; row < 30; row++)
       ObjectDelete(0, PREFIX "lbl" + IntegerToString(row));
 }
 
@@ -658,7 +665,7 @@ int UpdatePlan(const BasketState &b, const int firstRow, const int digits,
 //| would sit at the old basket's level for as long as the market is  |
 //| quiet -- which is exactly when it gets trusted.                   |
 //+------------------------------------------------------------------+
-void Refresh()
+int RefreshBreakEven()
 {
    string sym = _Symbol;
    BasketState b;
@@ -667,10 +674,9 @@ void Refresh()
       DropLine(LINE_NAME);
       DropLine(DEAD_NAME);
       ClearPlanLines();
-      if(ShowPanel) SetLabel(0, Head("Break-even: symbol data unavailable"), clrSilver);
-      ClearPanel(1);
-      ChartRedraw();
-      return;
+      if(!ShowPanel) return 0;
+      SetLabel(0, Head("Break-even: symbol data unavailable"), clrSilver);
+      return 1;
    }
 
    int    digits  = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
@@ -682,14 +688,9 @@ void Refresh()
       DropLine(LINE_NAME);
       DropLine(DEAD_NAME);
       ClearPlanLines();
-      if(ShowPanel)
-      {
-         SetLabel(0, Head(sym + "  no open positions"), clrSilver);
-         ClearPanel(1);
-      }
-      else ClearPanel(0);
-      ChartRedraw();
-      return;
+      if(!ShowPanel) return 0;
+      SetLabel(0, Head(sym + "  no open positions"), clrSilver);
+      return 1;
    }
 
    if(!b.hasBreakEven)
@@ -704,16 +705,11 @@ void Refresh()
          SetLabel(1, Row("Locked P&L", StringFormat("%+.2f", b.floating), account),
                   b.floating >= 0 ? clrLimeGreen : clrTomato);
          int row = UpdateDeadPoint(b, 2, digits, pip, account);
-         ClearPanel(UpdatePlan(b, row, digits, pip, account));
+         return UpdatePlan(b, row, digits, pip, account);
       }
-      else
-      {
-         UpdateDeadPoint(b, 2, digits, pip, account);
-         UpdatePlan(b, 0, digits, pip, account);
-         ClearPanel(0);
-      }
-      ChartRedraw();
-      return;
+      UpdateDeadPoint(b, 2, digits, pip, account);
+      UpdatePlan(b, 0, digits, pip, account);
+      return 0;
    }
 
    DrawLine(b.breakEven, digits);
@@ -728,15 +724,79 @@ void Refresh()
       SetLabel(2, Row("Floating", StringFormat("%+.2f", b.floating), account),
                b.floating >= 0 ? clrLimeGreen : clrTomato);
       int row = UpdateDeadPoint(b, 3, digits, pip, account);
-      ClearPanel(UpdatePlan(b, row, digits, pip, account));
+      return UpdatePlan(b, row, digits, pip, account);
    }
-   else
-   {
-      UpdateDeadPoint(b, 3, digits, pip, account);
-      UpdatePlan(b, 0, digits, pip, account);
-      ClearPanel(0);
-   }
+   UpdateDeadPoint(b, 3, digits, pip, account);
+   UpdatePlan(b, 0, digits, pip, account);
+   return 0;
+}
 
+//+------------------------------------------------------------------+
+//| Trade stats: Trades / Profit / Lot per period, from deal history. |
+//+------------------------------------------------------------------+
+struct Stat { int trades; double profit; double lots; };
+
+// Start of today in the trade tz, as server time -- deal times are server time;
+// the broker offset is rounded to the hour.
+datetime TodayStart()
+{
+   datetime tradeNow = TimeGMT() + TradeTzUtcOffset * 3600;
+   MqlDateTime t; TimeToStruct(tradeNow, t);
+   datetime dayStart = tradeNow - (t.hour * 3600 + t.min * 60 + t.sec);
+   int serverOffset = (int)(MathRound(((long)TimeTradeServer() - (long)TimeGMT()) / 3600.0) * 3600);
+   return dayStart + serverOffset - TradeTzUtcOffset * 3600;
+}
+
+void AddStat(Stat &s, const bool isExit, const double money, const double vol)
+{
+   s.profit += money;
+   if(isExit) { s.trades++; s.lots += vol; }
+}
+
+string StatRow(const string key, const int trades, const double profit, const double lots)
+{
+   // 12 + 5 + 10 + 7 = PANEL_CHARS, so these rows line up with the rows above.
+   return PadRight(key, KEY_CHARS) + PadLeft(IntegerToString(trades), 5)
+        + PadLeft(StringFormat("%+.2f", profit), 10) + PadLeft(StringFormat("%.2f", lots), 7);
+}
+
+color PnlColor(const double v) { return v > 0 ? clrLimeGreen : v < 0 ? clrTomato : clrSilver; }
+
+int DrawStats(int row)
+{
+   Stat d;
+   ZeroMemory(d);
+   if(HistorySelect(TodayStart(), TimeTradeServer() + 86400))
+   {
+      int n = HistoryDealsTotal();
+      for(int i = 0; i < n; i++)
+      {
+         ulong tk = HistoryDealGetTicket(i);
+         if(tk == 0) continue;
+         long type = HistoryDealGetInteger(tk, DEAL_TYPE);
+         if(type != DEAL_TYPE_BUY && type != DEAL_TYPE_SELL) continue;   // no deposits/credits
+         if(StatsOnlyThisSymbol && HistoryDealGetString(tk, DEAL_SYMBOL) != _Symbol) continue;
+         long entry = HistoryDealGetInteger(tk, DEAL_ENTRY);
+         // One closed trade = one exit deal (a partial close counts on its own, as in MT5 history).
+         bool isExit = (entry == DEAL_ENTRY_OUT || entry == DEAL_ENTRY_INOUT || entry == DEAL_ENTRY_OUT_BY);
+         double money = HistoryDealGetDouble(tk, DEAL_PROFIT) + HistoryDealGetDouble(tk, DEAL_SWAP)
+                      + HistoryDealGetDouble(tk, DEAL_COMMISSION) + HistoryDealGetDouble(tk, DEAL_FEE);
+         double vol = HistoryDealGetDouble(tk, DEAL_VOLUME);
+         AddStat(d, isExit, money, vol);
+      }
+   }
+   if(row > 0) SetLabel(row++, Head(" "), clrSilver);   // spacer under the break-even rows
+   SetLabel(row++, PadRight(StringFormat("Stats UTC%+d", TradeTzUtcOffset), KEY_CHARS)
+                 + PadLeft("Trades", 5) + PadLeft("Profit", 10) + PadLeft("Lot", 7), clrSilver);
+   SetLabel(row++, StatRow("Today", d.trades, d.profit, d.lots), PnlColor(d.profit));
+   return row;
+}
+
+void Refresh()
+{
+   int row = RefreshBreakEven();
+   if(ShowStats) row = DrawStats(row);
+   ClearPanel(row);
    ChartRedraw();
 }
 

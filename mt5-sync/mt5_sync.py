@@ -437,7 +437,7 @@ class NativeBackend:
                 out["message"] = f"Filled {volume} {sym} at {out['price']}."
         return out
 
-    def install_ea(self, name="TradeNoteStats", kind="Indicators"):
+    def install_ea(self, name="TradeNoteBreakEven", kind="Indicators"):
         """Copy mql5/<name>.mq5 into the terminal's MQL5/<kind>/TradeNote and compile
         it with the terminal's own MetaEditor, so a `git pull` + agent restart is all
         an update needs. Skipped when the installed copy is already identical and
@@ -446,12 +446,14 @@ class NativeBackend:
         if ti is None:
             return None
         src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mql5", name + ".mq5")
-        # Stats moved from Experts to Indicators (it must share a chart with a trading
-        # EA); drop the old copy so the Navigator does not list both.
-        for ext in (".mq5", ".ex5", ".log"):
-            old = os.path.join(ti.data_path, "MQL5", "Experts", "TradeNote", name + ext)
-            if kind != "Experts" and os.path.exists(old):
-                os.remove(old)
+        # TradeNoteStats (first an EA, then an indicator) is now part of this panel.
+        # Two copies on one chart wrote the same labels at different heights and the
+        # panel flickered between them, so the retired copies are removed.
+        for folder in ("Experts", "Indicators"):
+            for ext in (".mq5", ".ex5", ".log"):
+                old = os.path.join(ti.data_path, "MQL5", folder, "TradeNote", "TradeNoteStats" + ext)
+                if os.path.exists(old):
+                    os.remove(old)
         dst_dir = os.path.join(ti.data_path, "MQL5", kind, "TradeNote")
         dst = os.path.join(dst_dir, name + ".mq5")
         ex5 = dst[:-4] + ".ex5"
