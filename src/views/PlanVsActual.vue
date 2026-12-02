@@ -591,7 +591,8 @@ function renderChart() {
     const todayMark = {
         xAxis: todayDateLabel,
         lineStyle: { color: 'rgba(255,255,255,0.35)', width: 1.5, type: 'dashed' },
-        label: { color: 'rgba(237,240,247,0.85)', fontSize: 10, formatter: () => 'Today' },
+        // At the bottom: deposit/withdrawal labels sit at the top and often share today's date.
+        label: { color: 'rgba(237,240,247,0.85)', fontSize: 10, position: 'start', formatter: () => 'Today' },
     }
     const allMarks = [...cashMarks, todayMark]
 
@@ -944,7 +945,7 @@ watch([equity, forecast, chartMode, yScale, showBand, showPlanOverlay, paceBasis
                             {{ fmt(activePaceDollar) }}
                         </div>
                         <div class="statSub">
-                            {{ fmt(summary.tradedDaysPerWeek, 1) }}d/wk · avg {{ fmt(summary.meanNet) }}
+                            from {{ paceBasis === 'recent' ? summary.recentCount : summary.tradedDays }} traded day(s) · {{ fmt(summary.tradedDaysPerWeek, 1) }}d/wk
                         </div>
                     </div>
 

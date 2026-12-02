@@ -11,6 +11,9 @@ const daily = [
 ]
 const opening = new Map([['2026-11-26', 37.3], ['2026-11-27', 222.2], ['2026-12-01', 100.33], ['2026-12-02', 181.12]])
 const summary = analyzeDailyResults(daily, opening, 222.2)
+check('4 days: recent pace = all days, not the last 3', summary.recentCount === 4 && summary.recentGeoMeanPct === summary.geoMeanPct)
+const tenDays = analyzeDailyResults(Array.from({ length: 12 }, (_, i) => ({ date: `2026-10-${String(i + 1).padStart(2, '0')}`, net: i })), null, 100)
+check('12 days: recent window is 6 of them', tenDays.recentCount === 6)
 const inBand = (f) => f.expectedEquity.every((v, t) => v >= f.p10Equity[t] && v <= f.p90Equity[t])
 
 for (const mode of ['compound', 'linear']) {

@@ -330,7 +330,9 @@ export function analyzeDailyResults(daily = [], openingByDate = null, fallbackBa
     }
     const dailyProfitFactor = grossLossDays > 0 ? grossWinDays / grossLossDays : null
 
-    const recentCount = n >= 4 ? Math.min(10, Math.max(3, Math.ceil(n / 2))) : n
+    // Under 10 traded days there is no separate "recent": 3 days of +80%/+23%/-5%
+    // read as a +28%/day pace. Recent = all days until the sample can split.
+    const recentCount = n >= 10 ? Math.min(10, Math.max(5, Math.ceil(n / 2))) : n
     const recentRows = rows.slice(-recentCount)
     const recentMeanNet = recentRows.reduce((s, r) => s + r.net, 0) / recentRows.length
     const recentMedianNet = medianOf([...recentRows.map((r) => r.net)].sort((a, b) => a - b))
