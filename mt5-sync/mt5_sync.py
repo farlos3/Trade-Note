@@ -437,6 +437,44 @@ class NativeBackend:
                 out["message"] = f"Filled {volume} {sym} at {out['price']}."
         return out
 
+    def install_ea(self, name="TradeNoteStats", kind="Indicators"):
+        """Copy mql5/<name>.mq5 into the terminal's MQL5/<kind>/TradeNote and compile
+        it with the terminal's own MetaEditor, so a `git pull` + agent restart is all
+        an update needs. Skipped when the installed copy is already identical and
+        compiled. Returns a status line for the log."""
+        ti = mt5.terminal_info()
+        if ti is None:
+            return None
+        src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mql5", name + ".mq5")
+        # Stats moved from Experts to Indicators (it must share a chart with a trading
+        # EA); drop the old copy so the Navigator does not list both.
+        for ext in (".mq5", ".ex5", ".log"):
+            old = os.path.join(ti.data_path, "MQL5", "Experts", "TradeNote", name + ext)
+            if kind != "Experts" and os.path.exists(old):
+                os.remove(old)
+        dst_dir = os.path.join(ti.data_path, "MQL5", kind, "TradeNote")
+        dst = os.path.join(dst_dir, name + ".mq5")
+        ex5 = dst[:-4] + ".ex5"
+        with open(src, "rb") as f:
+            code = f.read()
+        if os.path.exists(dst) and os.path.exists(ex5):
+            with open(dst, "rb") as f:
+                if f.read() == code:
+                    return f"{name} EA up to date."
+        os.makedirs(dst_dir, exist_ok=True)
+        with open(dst, "wb") as f:
+            f.write(code)
+        editor = os.path.join(ti.path, "metaeditor64.exe")
+        if not os.path.exists(editor):
+            return f"{name}.mq5 copied to {dst_dir}, but MetaEditor was not found: compile it there with F7."
+        if os.path.exists(ex5):
+            os.remove(ex5)   # so a failed compile cannot pass for the old build
+        subprocess.run([editor, f"/compile:{dst}", f"/log:{dst[:-4]}.log"], timeout=120,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if not os.path.exists(ex5):
+            return f"{name} EA did not compile; see {dst[:-4]}.log"
+        return f"{name} installed: Navigator > {'Expert Advisors' if kind == 'Experts' else kind} > TradeNote > {name}."
+
     def refresh(self):
         """No-op: every read queries the terminal directly, so the data is never
         stale. Exists so a live loop can call refresh() without asking which

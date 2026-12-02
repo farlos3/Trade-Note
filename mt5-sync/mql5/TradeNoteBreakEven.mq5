@@ -42,7 +42,7 @@ input bool   ShowPanel          = true;      // numbers in the chart corner
 enum PanelSideEnum { PANEL_RIGHT = 0, PANEL_LEFT = 1 };
 input PanelSideEnum PanelSide   = PANEL_RIGHT;   // which side of the chart the numbers sit on
 input int    PanelXDistance     = 14;        // panel offset from that corner, px
-input int    PanelYDistance     = 30;
+input int    PanelYDistance     = 95;        // below the One Click Trading panel
 input int    PanelFontSize      = 11;        // panel text size
 input double PanelLineSpacing   = 1.5;       // row height as a multiple of the text height
 input bool   ShowDeadPoint      = true;      // also draw the stop-out ("dead") price
