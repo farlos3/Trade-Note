@@ -24,6 +24,14 @@ check('no live price', /price/.test(orderError(ok, { ...ctx, tick: null })))
 check('bad side', /Side/.test(orderError({ ...ok, side: 'long' }, ctx)))
 check('symbol injection', /symbol/.test(orderError({ ...ok, symbol: 'XAU USD;' }, ctx)))
 
+// Settings -> Place Order switched off: setup and reason become optional.
+const off = { ...ctx, requireSetupReason: false }
+check('off: no setup, no reason passes', orderError({ ...ok, setup: '', reason: '' }, off) === null)
+check('off: a given setup must still be one of yours', /setups/.test(orderError({ ...ok, setup: 'Own Predict', reason: '' }, off)))
+check('off: short reason is fine', orderError({ ...ok, reason: 'up' }, off) === null)
+check('off: stop loss still required', /stop loss/.test(orderError({ ...ok, setup: '', reason: '', sl: '' }, off)))
+check('default stays required', /setups/.test(orderError({ ...ok, setup: '' }, ctx)))
+
 // Pending entries: price on the right side of the market, stops judged from the entry.
 const lim = { ...ok, type: 'limit', price: '3990', sl: '3980', tp: '4010' }
 check('buy limit below market passes', orderError(lim, ctx) === null)

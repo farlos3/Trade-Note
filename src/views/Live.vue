@@ -4,8 +4,8 @@
  * (mt5-sync/mt5_live.py -> POST /api/live -> SSE here, orders -> POST /api/orders).
  *
  * Combines live monitoring (balance, equity, floating P&L, open positions,
- * pending orders, ticks) with guarded order execution (setup + reason + SL
- * required, confirmation step, drawdown lock, inline SL/TP & cancel actions).
+ * pending orders, ticks) with guarded order execution (SL required; setup + reason
+ * unless switched off in Settings -> Place Order; confirmation step, drawdown lock, inline SL/TP & cancel actions).
  */
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { usePlanTracker } from '../utils/usePlanTracker'
@@ -16,6 +16,8 @@ import { useAuthHeaders } from '../utils/apiAuth'
 import { useLiveSnapshots } from '../utils/journalStream'
 import { useGetSetups } from '../utils/setups'
 import { activeAccount } from '../utils/mt5Accounts'
+import { currentUser } from '../stores/globals'
+import Parse from 'parse/dist/parse.min.js'
 
 const snapshot = ref(null)
 const lastFrameAt = ref(null)
@@ -184,11 +186,14 @@ function applyPlan(force) {
 }
 watch(planTarget, () => applyPlan(false))
 
+// Settings -> Place Order. Unset means required; the server enforces the same field.
+const requireSetupReason = computed(() => !(currentUser.value && currentUser.value.orderRequireSetupReason === false))
+
 const missing = computed(() => {
     const f = form.value
     const out = []
-    if (!f.setup) out.push('setup')
-    if (f.reason.trim().length < 10) out.push('reason (10+ characters)')
+    if (requireSetupReason.value && !f.setup) out.push('setup')
+    if (requireSetupReason.value && f.reason.trim().length < 10) out.push('reason (10+ characters)')
     if (isPending.value && !(Number(f.price) > 0)) out.push('entry price')
     if (!(Number(f.sl) > 0)) out.push('stop loss')
     if (!(Number(f.lot) > 0)) out.push('lot')
@@ -280,6 +285,11 @@ onMounted(async () => {
         }
     }, 1000)
     try { setups.value = await useGetSetups() } catch (e) { error.value = 'Could not load setups: ' + e.message }
+    // The user cached at login may predate a change made in Settings (another tab/device).
+    try {
+        const u = Parse.User.current()
+        if (u) { await u.fetch(); currentUser.value = JSON.parse(JSON.stringify(u)) }
+    } catch { /* keep the cached copy; the server still decides */ }
 })
 
 onUnmounted(() => {
@@ -560,13 +570,13 @@ onUnmounted(() => {
                         Risk <strong>{{ fmtNum(risk.money) }}</strong> · {{ fmtNum(risk.pips, 0) }} pips<span v-if="risk.rr != null"> · RR 1:{{ fmtNum(risk.rr, 2) }}</span>
                     </div>
 
-                    <label class="tLabel mt-3">Setup *</label>
+                    <label class="tLabel mt-3">Setup{{ requireSetupReason ? ' *' : '' }}</label>
                     <select class="form-select" v-model="form.setup">
-                        <option value="" disabled>Choose the setup you are trading</option>
+                        <option value="" :disabled="requireSetupReason">{{ requireSetupReason ? 'Choose the setup you are trading' : 'No setup' }}</option>
                         <option v-for="s in setupOptions" :key="s.objectId" :value="s.name">{{ s.name }}</option>
                     </select>
 
-                    <label class="tLabel mt-3">Reason *</label>
+                    <label class="tLabel mt-3">Reason{{ requireSetupReason ? ' *' : '' }}</label>
                     <textarea class="form-control" rows="2" v-model="form.reason"
                         placeholder="What do you see? Which rules of the setup are met?"></textarea>
 
@@ -614,8 +624,8 @@ onUnmounted(() => {
                 <p class="mb-1"><strong>{{ typeLabel.toUpperCase() }} {{ form.lot }} {{ form.symbol }}</strong>
                     <span v-if="isPending"> at {{ form.price }}</span><span v-else> at market (~{{ fmtNum(price) }})</span></p>
                 <p class="mb-1">SL {{ form.sl }} · TP {{ form.tp || '—' }}<span v-if="risk"> · risk {{ fmtNum(risk.money) }}</span></p>
-                <p class="mb-1">Setup: {{ form.setup }}</p>
-                <p class="mb-3 reasonEcho">{{ form.reason }}</p>
+                <p class="mb-1">Setup: {{ form.setup || '—' }}</p>
+                <p class="mb-3 reasonEcho">{{ form.reason || '—' }}</p>
                 <p class="txt-small text-muted">Account {{ activeAccount }}</p>
                 <div class="d-flex gap-2">
                     <button type="button" class="btn btn-outline-secondary flex-fill" v-on:click="confirming = false" :disabled="busy">Cancel</button>

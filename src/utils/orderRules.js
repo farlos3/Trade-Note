@@ -25,8 +25,10 @@ function stopsError(side, px, sl, tp) {
     return null
 }
 
-// A new entry: market, or a pending limit/stop. Setup + reason are mandatory.
-export function orderError(b, { allowedAccounts, setupNames, lotCap, tick }) {
+// A new entry: market, or a pending limit/stop. Setup + reason are mandatory unless the
+// user switched that off in Settings (requireSetupReason false); a setup that IS given
+// must still be one of theirs, since it becomes a Techniques tag on the trade.
+export function orderError(b, { allowedAccounts, setupNames, lotCap, tick, requireSetupReason = true }) {
     if (!allowedAccounts.includes(b.account)) return 'This account is not allowed to sync/trade (Settings).'
     if (!/^[A-Za-z0-9._#-]{1,20}$/.test(String(b.symbol || ''))) return 'Invalid symbol.'
     if (b.side !== 'buy' && b.side !== 'sell') return 'Side must be buy or sell.'
@@ -36,8 +38,9 @@ export function orderError(b, { allowedAccounts, setupNames, lotCap, tick }) {
     if (!(lot > 0) || lot > lotCap) return `Lot must be above 0 and at most ${lotCap}.`
     if (!(sl > 0)) return 'A stop loss is required.'
     if (tp != null && !(tp > 0)) return 'Invalid take profit.'
-    if (!setupNames.includes(String(b.setup || ''))) return 'Choose one of your setups.'
-    if (String(b.reason || '').trim().length < 10) return 'Write the reason for this entry (at least 10 characters).'
+    const setup = String(b.setup || '')
+    if ((requireSetupReason || setup) && !setupNames.includes(setup)) return 'Choose one of your setups.'
+    if (requireSetupReason && String(b.reason || '').trim().length < 10) return 'Write the reason for this entry (at least 10 characters).'
     if (!tick) return 'No live price for this symbol; is it in MT5 Market Watch?'
     let px = b.side === 'buy' ? Number(tick.ask) : Number(tick.bid)
     if (type !== 'market') {

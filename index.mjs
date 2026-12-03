@@ -1641,6 +1641,8 @@ const setupApiRoutes = (app) => {
                 const setupNames = (await sq.find({ useMasterKey: true })).map((s) => s.get('name'))
                 const err = orderError(b, {
                     allowedAccounts: allowedSyncAccounts(user), setupNames,
+                    // Settings -> Place Order; unset means required.
+                    requireSetupReason: user.orderRequireSetupReason !== false,
                     lotCap: Number(process.env.OVERTRADE_LOT_CAP) || 0.1,
                     tick: snap.ticks && snap.ticks[b.symbol],
                 })
@@ -1650,7 +1652,7 @@ const setupApiRoutes = (app) => {
                     action, account: b.account, symbol: b.symbol, side: b.side, type, lot: Number(b.lot),
                     price: type === 'market' ? 0 : Number(b.price), sl: Number(b.sl), tp: tpOf(b.tp),
                 }
-                extra = { setup: String(b.setup), reason: String(b.reason).trim(), linked: false }
+                extra = { setup: String(b.setup || ''), reason: String(b.reason || '').trim(), linked: false }
             } else {
                 const ticket = Number(b.ticket)
                 const pending = (snap.pending || []).find((p) => Number(p.ticket) === ticket)
@@ -1736,6 +1738,8 @@ const setupApiRoutes = (app) => {
                 if (t) { hit = { tradeId: t.id, dateUnix: d.get('dateUnix') }; break }
             }
             if (!hit) continue   // not imported yet; the next import retries
+            // Placed without a setup or reason (allowed in Settings): nothing to attach.
+            if (!o.get('setup') && !o.get('reason')) { await saveOrderRecord({ linked: true, tradeId: hit.tradeId }, o); continue }
             const nq = new ParseNode.Query('notes')
             nq.equalTo('user', userPtr(userId))
             nq.equalTo('tradeId', hit.tradeId)
@@ -1748,12 +1752,14 @@ const setupApiRoutes = (app) => {
                 note.set('tradeId', hit.tradeId)
                 note.set('dateUnix', hit.dateUnix)
                 note.set('account', o.get('account'))
-                note.set('note', `Setup: ${o.get('setup')}`)
+                if (o.get('setup')) note.set('note', `Setup: ${o.get('setup')}`)
             }
-            note.set('reason', o.get('reason'))
+            if (o.get('reason')) note.set('reason', o.get('reason'))
             await note.save(null, { useMasterKey: true })
-            const tagId = await useEnsureTechniqueTag(ParseNode, o.get('setup'))
-            await useAssignTag(ParseNode, { tradeId: hit.tradeId, dateUnix: hit.dateUnix, account: o.get('account'), tagId })
+            if (o.get('setup')) {
+                const tagId = await useEnsureTechniqueTag(ParseNode, o.get('setup'))
+                await useAssignTag(ParseNode, { tradeId: hit.tradeId, dateUnix: hit.dateUnix, account: o.get('account'), tagId })
+            }
             await saveOrderRecord({ linked: true, tradeId: hit.tradeId }, o)
         }
     }

@@ -98,6 +98,33 @@ async function addAllowedSync(label) {
     }
 }
 
+/*********************
+ * PLACE ORDER: REQUIRE SETUP + REASON
+ * Live -> Place Order asks for a setup and a reason before an order is sent. On by
+ * default (unset counts as on); the server (POST /api/orders) reads the same field,
+ * so switching it off here is the only way to place an order without them.
+ *********************/
+const orderRequireSetupReason = computed(() => !(currentUser.value && currentUser.value.orderRequireSetupReason === false))
+const orderRuleBusy = ref(false)
+const orderRuleMsg = ref('')
+
+async function setOrderRequireSetupReason(on) {
+    orderRuleBusy.value = true
+    orderRuleMsg.value = ''
+    try {
+        const user = await refreshAllowedSync()   // fetch first: save onto what the server holds
+        if (!user) throw new Error('not logged in')
+        user.set('orderRequireSetupReason', on)
+        await user.save()
+        currentUser.value = JSON.parse(JSON.stringify(user))
+        orderRuleMsg.value = on ? 'Setup and reason are required before an order is sent.' : 'Setup and reason are now optional.'
+    } catch (e) {
+        orderRuleMsg.value = 'Could not save: ' + (e.message || e)
+    } finally {
+        orderRuleBusy.value = false
+    }
+}
+
 async function removeAllowedSync(label) {
     if (!window.confirm(`Stop accepting MT5 data from ${label}? Its trades already stored are kept.`)) return
     if (await changeAllowedSync((list) => list.filter((l) => l !== label))) {
@@ -891,6 +918,20 @@ const updateAPIS = async () => {
                         </div>
                     </div>
                     <div v-if="syncAccountsMsg" class="mt-2 small">{{ syncAccountsMsg }}</div>
+                </div>
+
+                <!--=============== PLACE ORDER ===============-->
+                <div class="settingsSection row">
+                    <p class="sectionTitle">Place Order</p>
+                    <p class="fw-lighter">Orders sent from Live → Place Order.</p>
+                    <div class="form-check form-switch">
+                        <input class="form-check-input" type="checkbox" role="switch" id="orderRequireSetupReason"
+                            :checked="orderRequireSetupReason" :disabled="orderRuleBusy"
+                            v-on:change="setOrderRequireSetupReason($event.target.checked)" />
+                        <label class="form-check-label" for="orderRequireSetupReason">Require a setup and a reason
+                            (10+ characters) before an order is sent</label>
+                    </div>
+                    <div v-if="orderRuleMsg" class="mt-2 small">{{ orderRuleMsg }}</div>
                 </div>
 
 
