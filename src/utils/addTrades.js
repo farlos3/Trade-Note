@@ -1044,6 +1044,19 @@ async function createTrades() {
         //console.log("keys 2 (symbols) " + JSON.stringify(keys2));
         var newIds = [] //array used for finding swing trades. Keep aside for later
         var temp2 = []
+        /* A trade id is open time + symbol + type + side, so two positions opened
+           in the same second on the same side (one click, two tickets) got the SAME
+           id: the second one's close was applied to the first and it stayed "open"
+           at P&L 0, or was dropped. The first position to claim an id keeps it --
+           ids already stored, and the notes/tags that point at them, do not change --
+           and a different position id that collides gets its position id appended. */
+        const idOwner = new Map()   // base id -> position id that claimed it
+        const tradeIdFor = (baseId, positionId) => {
+            if (!positionId) return baseId
+            const owner = idOwner.get(baseId)
+            if (owner === undefined) { idOwner.set(baseId, positionId); return baseId }
+            return owner === positionId ? baseId : baseId + "_" + positionId
+        }
 
         mfePrices.length = 0 // reinitialize, for API
         openPositionsFile.length = 0 // reinitialize, for API
@@ -1143,6 +1156,8 @@ async function createTrades() {
                         Object.keys(openPositionsParse[existingOpenPositionParseIndex]).forEach((key) => {
                             existingOpenPosition[key] = openPositionsParse[existingOpenPositionParseIndex][key]
                         })
+                        // A stored twin may still carry the id it shared with its sibling.
+                        existingOpenPosition.id = tradeIdFor(existingOpenPosition.id, existingOpenPosition.positionId)
                         currentTradeId = existingOpenPosition.id //here currentTradeId is at this state because we "jump" over newTrade as we are continuing an open / swing trade
                         pushOpenPositionOnce(existingOpenPosition)
                         newTrade = false
@@ -1166,6 +1181,7 @@ async function createTrades() {
                         //existingOpenPosition = existingOpenPositionFile
 
                         //console.log(" -> existingOpenPosition "+JSON.stringify(existingOpenPosition))
+                        existingOpenPosition.id = tradeIdFor(existingOpenPosition.id, existingOpenPosition.positionId)
                         currentTradeId = existingOpenPosition.id //here currentTradeId is at this state because we "jump" over newTrade as we are continuing an open / swing trade
                         pushOpenPositionOnce(existingOpenPosition)
                         newTrade = false
@@ -1200,7 +1216,8 @@ async function createTrades() {
                     //console.log(" -> exec id "+tempExec.id)
                     //tempExecIds.push(tempExec.id)
 
-                    temp7.id = tempExec.side == "B" || tempExec.side == "S" ? "t" + tempExec.execTime + "_" + tempExec.symbol + "_" + tempExec.type + "_B" : "t" + tempExec.execTime + "_" + tempExec.symbol  + "_" + tempExec.type + "_SS"
+                    temp7.id = tradeIdFor(tempExec.side == "B" || tempExec.side == "S" ? "t" + tempExec.execTime + "_" + tempExec.symbol + "_" + tempExec.type + "_B" : "t" + tempExec.execTime + "_" + tempExec.symbol  + "_" + tempExec.type + "_SS",
+                        tempExec.positionId)
                     console.log("  --> ID " + temp7.id)
                     currentTradeId = temp7.id
                     temp7.account = tempExec.account;
