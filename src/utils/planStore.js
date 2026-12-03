@@ -1,12 +1,16 @@
 /**
  * Multiple trading plans, each identified by a numeric ID (Plan 1, Plan 2, ...),
  * shared between the Trading Plan and Plan vs Actual pages so switching plans on
- * one page is reflected on the other. Persisted to localStorage.
+ * one page is reflected on the other. Saved on the user record (_User.tradingPlans)
+ * so a plan follows the login to any browser; localStorage is only the instant
+ * first paint and the offline fallback.
  *
  * Deliberately empty by default — nothing is ever computed from made-up numbers.
  */
 import { reactive, computed, watch } from 'vue'
 import dayjs from 'dayjs'
+import Parse from 'parse/dist/parse.min.js'
+import { currentUser } from '../stores/globals.js'
 
 const KEY = 'tradenote_plans_v1'
 const LEGACY_KEY = 'tradenote_plan_settings' // pre-multi-plan single settings blob
@@ -270,10 +274,85 @@ export function unmergeTradeGroup(plan, memberIds) {
     })
 }
 
+/*********************
+ * DATABASE COPY (_User.tradingPlans)
+ * On login the record wins: a new browser shows the plans saved from any other.
+ * Until it has been read nothing is written back, or a fresh browser's blank
+ * default plan would overwrite the real ones. A record with no plans yet takes
+ * this browser's plans if they hold anything (the one-time move off localStorage).
+ * Last write wins between two browsers editing at once.
+ *********************/
+const DB_FIELD = 'tradingPlans'
+let dbLoadedFor = null   // user id whose record has been read
+let lastSavedJson = ''
+let saveTimer = null
+
+const hasContent = (s) => s.plans.some((p) =>
+    ['startBalance', 'goalBalance', 'tradePct', 'tradeAmount', 'dailyPct', 'dailyAmount'].some((k) => String(p[k] ?? '').trim())
+    || (p.tradeGroups || []).length || (p.excludedTradeIds || []).length)
+
+function saveToDb() {
+    clearTimeout(saveTimer)
+    saveTimer = setTimeout(async () => {
+        const user = Parse.User.current()
+        if (!user || dbLoadedFor !== user.id) return
+        const json = JSON.stringify(state)
+        if (json === lastSavedJson) return
+        try {
+            user.set(DB_FIELD, JSON.parse(json))
+            await user.save()
+            lastSavedJson = json
+        } catch (e) {
+            console.error(' -> Could not save trading plans', e)   // localStorage still has them
+        }
+    }, 800)
+}
+
+// Set once this browser's plans have gone into the record; after that the record wins.
+const SYNCED_KEY = KEY + '_synced_user'
+
+// A plan's content without its id, to spot one the record already holds.
+const planKey = (p) => JSON.stringify({ ...p, id: 0 })
+const hasPlanContent = (p) => hasContent({ plans: [p] })
+
+async function loadFromDb() {
+    const user = Parse.User.current()
+    if (!user || dbLoadedFor === user.id) return
+    try { await user.fetch() } catch { return }   // offline: keep the local copy, retry next login
+    const remote = user.get(DB_FIELD)
+    dbLoadedFor = user.id
+    let synced = false
+    try { synced = localStorage.getItem(SYNCED_KEY) === user.id } catch { /* ignore */ }
+    if (remote && Array.isArray(remote.plans) && remote.plans.length) {
+        // Keep what this browser had, in case it held edits never saved to the record.
+        try { localStorage.setItem(KEY + '_before_db', JSON.stringify(state)) } catch { /* ignore */ }
+        const loaded = normalize(JSON.parse(JSON.stringify(remote)))
+        if (!synced) {
+            // First visit from this browser: its own plans join the record's instead
+            // of being replaced by them (renumbered so ids never clash).
+            const known = new Set(loaded.plans.map(planKey))
+            for (const p of state.plans) {
+                if (!hasPlanContent(p) || known.has(planKey(p))) continue
+                loaded.plans.push({ ...JSON.parse(JSON.stringify(p)), id: loaded.nextId++ })
+            }
+        }
+        lastSavedJson = JSON.stringify(normalize(JSON.parse(JSON.stringify(remote))))
+        state.plans = loaded.plans
+        state.activePlanId = loaded.activePlanId
+        state.nextId = loaded.nextId
+    } else if (hasContent(state)) {
+        saveToDb()
+    }
+    try { localStorage.setItem(SYNCED_KEY, user.id) } catch { /* ignore */ }
+}
+
+watch(() => currentUser.value && currentUser.value.objectId, (id) => { if (id) loadFromDb() }, { immediate: true })
+
 watch(state, () => {
     try {
         localStorage.setItem(KEY, JSON.stringify(state))
     } catch {
         // storage unavailable (private mode / quota) — plans still work in-session
     }
+    saveToDb()
 }, { deep: true })
