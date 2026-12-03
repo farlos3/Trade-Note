@@ -1006,13 +1006,22 @@ async function getOpenPositionsParse(param99, param0) {
            carries no account labels at all (a broker without the column), where
            the old unscoped behaviour is still the right one. */
         const importAccounts = new Set()
-        for (const day in executions) for (const e of (executions[day] || [])) if (e && e.account) importAccounts.add(e.account)
+        let firstExecTime = Infinity
+        for (const day in executions) for (const e of (executions[day] || [])) {
+            if (e && e.account) importAccounts.add(e.account)
+            if (e && Number(e.execTime) < firstExecTime) firstExecTime = Number(e.execTime)
+        }
         for (let i = 0; i < results.length; i++) {
             const object = results[i];
             //console.log("unix time "+ object.get('dateUnix'));
             object.get('trades').forEach(element => {
                 if (element.openPosition) {
                     if (importAccounts.size && element.account && !importAccounts.has(element.account)) return
+                    /* Opened inside this import's window: the import holds its opening
+                       execution and rebuilds the position from it. Continuing the stored
+                       copy as well would apply that opening twice, so the quantities
+                       never balance and the closed position stays "open" at P&L 0. */
+                    if (Number(element.entryTime) >= firstExecTime) return
                     openPositionsParse.push(element)
                 }
             });
