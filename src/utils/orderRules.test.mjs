@@ -29,7 +29,9 @@ const off = { ...ctx, requireSetupReason: false }
 check('off: no setup, no reason passes', orderError({ ...ok, setup: '', reason: '' }, off) === null)
 check('off: a given setup must still be one of yours', /setups/.test(orderError({ ...ok, setup: 'Own Predict', reason: '' }, off)))
 check('off: short reason is fine', orderError({ ...ok, reason: 'up' }, off) === null)
-check('off: stop loss still required', /stop loss/.test(orderError({ ...ok, setup: '', reason: '', sl: '' }, off)))
+check('off: no stop loss, no take profit passes', orderError({ ...ok, setup: '', reason: '', sl: '', tp: '' }, off) === null)
+check('off: a given SL must still be on the right side', /below/.test(orderError({ ...ok, setup: '', reason: '', sl: '4005' }, off)))
+check('on: stop loss still required', /stop loss/.test(orderError({ ...ok, sl: '' }, ctx)))
 check('default stays required', /setups/.test(orderError({ ...ok, setup: '' }, ctx)))
 
 // Pending entries: price on the right side of the market, stops judged from the entry.
@@ -53,6 +55,9 @@ check('modify position cannot drop SL', /stop loss/.test(changeError({ action: '
 check('modify position SL above bid', /below/.test(changeError({ action: 'modify', sl: '4001' }, { ...t, target: pos })))
 check('modify pending passes', changeError({ action: 'modify', price: '3995', sl: '3985', tp: '' }, { ...t, target: pend }) === null)
 check('modify pending to wrong side', /below the current price/.test(changeError({ action: 'modify', price: '4005', sl: '3985' }, { ...t, target: pend })))
+check('close a position passes', changeError({ action: 'close' }, { ...t, target: pos }) === null)
+check('close a pending order is refused', /Cancel/.test(changeError({ action: 'close' }, { ...t, target: pend })))
+check('close a closed position', /no longer open/.test(changeError({ action: 'close' }, { ...t, target: null })))
 check('cancel pending passes', changeError({ action: 'cancel' }, { ...t, target: pend }) === null)
 check('cannot cancel a position', /Only pending/.test(changeError({ action: 'cancel' }, { ...t, target: pos })))
 check('ticket not open', /no longer open/.test(changeError({ action: 'cancel' }, { ...t, target: null })))

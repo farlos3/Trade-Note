@@ -178,7 +178,9 @@ const planTarget = computed(() => {
 })
 function applyPlan(force) {
     const p = planTarget.value
-    if (!p) return
+    // Guard off (Settings -> Place Order): the ticket starts plain -- 0.01 lot, no SL/TP --
+    // and only the "Use plan" button fills it.
+    if (!p || (!force && !requireSetupReason.value)) return
     if (force) planTouched.value = { lot: false, tp: false, sl: false }
     if (!planTouched.value.tp && p.tp != null) form.value.tp = String(p.tp)
     if (!planTouched.value.sl && p.sl != null) form.value.sl = String(p.sl)
@@ -189,13 +191,18 @@ watch(planTarget, () => applyPlan(false))
 // Settings -> Place Order. Unset means required; the server enforces the same field.
 const requireSetupReason = computed(() => !(currentUser.value && currentUser.value.orderRequireSetupReason === false))
 
+// The user record can arrive after the plan already filled the ticket: start plain again.
+watch(requireSetupReason, (on) => {
+    if (!on) form.value = { ...form.value, lot: '0.01', sl: '', tp: '' }
+})
+
 const missing = computed(() => {
     const f = form.value
     const out = []
     if (requireSetupReason.value && !f.setup) out.push('setup')
     if (requireSetupReason.value && f.reason.trim().length < 10) out.push('reason (10+ characters)')
     if (isPending.value && !(Number(f.price) > 0)) out.push('entry price')
-    if (!(Number(f.sl) > 0)) out.push('stop loss')
+    if (requireSetupReason.value && !(Number(f.sl) > 0)) out.push('stop loss')
     if (!(Number(f.lot) > 0)) out.push('lot')
     if (!f.symbol) out.push('symbol')
     return out
@@ -210,7 +217,26 @@ const lockLeftMin = computed(() => Math.max(ddLeftMin.value, streakLeftMin.value
 const newClientId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
 const canReview = computed(() => !missing.value.length && accountMatches.value && price.value != null && !busy.value && !lockLeftMin.value)
 
-const DONE = ['filled', 'placed', 'modified', 'cancelled', 'rejected', 'expired']
+const DONE = ['filled', 'placed', 'modified', 'cancelled', 'closed', 'rejected', 'expired']
+
+// Shown (not enforced) when the guard is off and a stop is left empty.
+const stopWarnings = computed(() => {
+    const out = []
+    if (!(Number(form.value.sl) > 0)) out.push('No stop loss: the loss on this order has no limit.')
+    if (!(Number(form.value.tp) > 0)) out.push('No take profit: it stays open until you close it.')
+    return out
+})
+
+function closePosition(p) {
+    if (!window.confirm(`Close ${p.side.toUpperCase()} ${p.volume} ${p.symbol} #${p.ticket} at market now?`)) return
+    submit({ action: 'close', ticket: p.ticket })
+}
+
+function closeAll() {
+    const n = positions.value.length
+    if (!window.confirm(`Close ALL ${n} open position(s) at market now?`)) return
+    submit({ action: 'closeAll' })
+}
 const stopLimit = (item) => /stop limit/i.test(item.kind || '')
 const fmtNum = (n, d = 2) => (n == null || !Number.isFinite(Number(n)) ? '-' : Number(n).toFixed(d))
 
@@ -365,7 +391,13 @@ onUnmounted(() => {
                     </div>
 
                     <div class="dailyCard">
-                        <h6 class="mb-3">Open positions</h6>
+                        <div class="d-flex justify-content-between align-items-center mb-3">
+                            <h6 class="mb-0">Open positions</h6>
+                            <button v-if="positions.length" type="button" class="btn btn-outline-danger btn-sm py-0 px-2"
+                                :disabled="busy || !accountMatches"
+                                :title="accountMatches ? 'Close every open position at market' : 'Select matching MT5 account first'"
+                                v-on:click="closeAll">Close All</button>
+                        </div>
 
                         <div v-if="!positions.length" class="emptyLine">
                             No open positions — everything is closed.
@@ -410,6 +442,10 @@ onUnmounted(() => {
                                                 :disabled="busy || !accountMatches"
                                                 :title="accountMatches ? 'Modify SL / TP' : 'Select matching MT5 account to modify'"
                                                 v-on:click="startEdit(p)">SL/TP</button>
+                                            <button type="button" class="btn btn-outline-danger btn-sm py-0 px-2 ms-1"
+                                                :disabled="busy || !accountMatches"
+                                                :title="accountMatches ? 'Close this position at market' : 'Select matching MT5 account first'"
+                                                v-on:click="closePosition(p)">Close</button>
                                         </td>
                                     </tr>
                                 </tbody>
@@ -556,7 +592,7 @@ onUnmounted(() => {
                                 v-on:input="planTouched.lot = true" />
                         </div>
                         <div>
-                            <label class="tLabel">Stop loss *</label>
+                            <label class="tLabel">Stop loss{{ requireSetupReason ? ' *' : '' }}</label>
                             <input class="form-control" type="number" inputmode="decimal" step="0.01" v-model="form.sl"
                                 v-on:input="planTouched.sl = true" />
                         </div>
@@ -569,6 +605,7 @@ onUnmounted(() => {
                     <div v-if="risk" class="riskLine">
                         Risk <strong>{{ fmtNum(risk.money) }}</strong> · {{ fmtNum(risk.pips, 0) }} pips<span v-if="risk.rr != null"> · RR 1:{{ fmtNum(risk.rr, 2) }}</span>
                     </div>
+                    <div v-for="w in stopWarnings" :key="w" class="stopWarn"><i class="uil uil-exclamation-triangle me-1"></i>{{ w }}</div>
 
                     <label class="tLabel mt-3">Setup{{ requireSetupReason ? ' *' : '' }}</label>
                     <select class="form-select" v-model="form.setup">
@@ -623,7 +660,8 @@ onUnmounted(() => {
                 <h5 class="mb-3">Send this order?</h5>
                 <p class="mb-1"><strong>{{ typeLabel.toUpperCase() }} {{ form.lot }} {{ form.symbol }}</strong>
                     <span v-if="isPending"> at {{ form.price }}</span><span v-else> at market (~{{ fmtNum(price) }})</span></p>
-                <p class="mb-1">SL {{ form.sl }} · TP {{ form.tp || '—' }}<span v-if="risk"> · risk {{ fmtNum(risk.money) }}</span></p>
+                <p class="mb-1">SL {{ form.sl || '—' }} · TP {{ form.tp || '—' }}<span v-if="risk"> · risk {{ fmtNum(risk.money) }}</span></p>
+                <p v-for="w in stopWarnings" :key="w" class="stopWarn mb-1"><i class="uil uil-exclamation-triangle me-1"></i>{{ w }}</p>
                 <p class="mb-1">Setup: {{ form.setup || '—' }}</p>
                 <p class="mb-3 reasonEcho">{{ form.reason || '—' }}</p>
                 <p class="txt-small text-muted">Account {{ activeAccount }}</p>
@@ -977,7 +1015,13 @@ onUnmounted(() => {
     text-transform: uppercase;
 }
 
-.statusBadge.filled, .statusBadge.placed, .statusBadge.modified, .statusBadge.cancelled { color: #00CA73; }
+.statusBadge.filled, .statusBadge.placed, .statusBadge.modified, .statusBadge.cancelled, .statusBadge.closed { color: #00CA73; }
+
+.stopWarn {
+    font-size: 0.8rem;
+    color: #f59e0b;
+    margin-top: 0.35rem;
+}
 .statusBadge.rejected, .statusBadge.expired { color: #F6465D; }
 .statusBadge.queued, .statusBadge.dispatched { color: #f59e0b; }
 

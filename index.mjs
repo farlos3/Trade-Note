@@ -1650,9 +1650,14 @@ const setupApiRoutes = (app) => {
                 const type = b.type || 'market'
                 payload = {
                     action, account: b.account, symbol: b.symbol, side: b.side, type, lot: Number(b.lot),
-                    price: type === 'market' ? 0 : Number(b.price), sl: Number(b.sl), tp: tpOf(b.tp),
+                    price: type === 'market' ? 0 : Number(b.price), sl: tpOf(b.sl), tp: tpOf(b.tp),
                 }
                 extra = { setup: String(b.setup || ''), reason: String(b.reason || '').trim(), linked: false }
+            } else if (action === 'closeAll') {
+                // Every position the terminal reports right now on this account.
+                const tickets = (snap.positions || []).map((p) => Number(p.ticket))
+                if (!tickets.length) return res.status(400).send({ error: 'There are no open positions to close.' })
+                payload = { action, account: b.account, tickets }
             } else {
                 const ticket = Number(b.ticket)
                 const pending = (snap.pending || []).find((p) => Number(p.ticket) === ticket)
@@ -1695,6 +1700,7 @@ const setupApiRoutes = (app) => {
         const p = mem.payload
         mem.status = !b.ok ? 'rejected'
             : p.action === 'modify' ? 'modified' : p.action === 'cancel' ? 'cancelled'
+            : p.action === 'close' || p.action === 'closeAll' ? 'closed'
             : p.type && p.type !== 'market' ? 'placed' : 'filled'
         // A cancelled pending order that came from TradeNote will never become a
         // trade: close its record so the importer stops trying to link it.

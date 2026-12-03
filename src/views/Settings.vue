@@ -117,7 +117,7 @@ async function setOrderRequireSetupReason(on) {
         user.set('orderRequireSetupReason', on)
         await user.save()
         currentUser.value = JSON.parse(JSON.stringify(user))
-        orderRuleMsg.value = on ? 'Setup and reason are required before an order is sent.' : 'Setup and reason are now optional.'
+        orderRuleMsg.value = on ? 'Setup, reason and stop loss are required before an order is sent.' : 'Setup, reason and stop loss are now optional.'
     } catch (e) {
         orderRuleMsg.value = 'Could not save: ' + (e.message || e)
     } finally {
@@ -928,8 +928,11 @@ const updateAPIS = async () => {
                         <input class="form-check-input" type="checkbox" role="switch" id="orderRequireSetupReason"
                             :checked="orderRequireSetupReason" :disabled="orderRuleBusy"
                             v-on:change="setOrderRequireSetupReason($event.target.checked)" />
-                        <label class="form-check-label" for="orderRequireSetupReason">Require a setup and a reason
-                            (10+ characters) before an order is sent</label>
+                        <label class="form-check-label" for="orderRequireSetupReason">Require a setup, a reason
+                            (10+ characters) and a stop loss before an order is sent</label>
+                    </div>
+                    <div class="fw-lighter small mt-1">Off: the ticket starts at 0.01 lot with no SL/TP (the Trading
+                        Plan fills it only when you press "Use plan"), and a missing SL or TP is only warned about.
                     </div>
                     <div v-if="orderRuleMsg" class="mt-2 small">{{ orderRuleMsg }}</div>
                 </div>

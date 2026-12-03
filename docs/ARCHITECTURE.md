@@ -107,7 +107,7 @@ terminal, a config and an agent per account — not set up.
 | `src/views/Setups.vue` | **Setup** page (Journal section, `/setups`). The trader's collection of trade setups, one card each: numbered rules (with lettered sub-points) left, pattern diagram right. Inline add/edit/delete; an empty page offers **load your 7 starter setups** (`utils/starterSetups.js`). Data in the `setups` class (`utils/setups.js`). |
 | `src/views/AddPlaybook.vue` / `Playbook.vue` | Trading playbooks (dated long-form entries, `playbooks` class). Hidden from the menu on request; `/playbook` still works if opened directly. Not the Setup page. |
 | `src/views/AddExcursions.vue` | MAE/MFE excursion entry. |
-| `src/views/Settings.vue` | User settings (timezone, currency, broker, API keys, etc.) and **MT5 accounts allowed to sync** (`_User.allowedSyncAccounts`, the list the server enforces on every MT5 push). **Place Order** switch: `_User.orderRequireSetupReason` (unset = on) -- whether Live → Place Order needs a setup + reason; enforced in `POST /api/orders`. |
+| `src/views/Settings.vue` | User settings (timezone, currency, broker, API keys, etc.) and **MT5 accounts allowed to sync** (`_User.allowedSyncAccounts`, the list the server enforces on every MT5 push). **Place Order** switch: `_User.orderRequireSetupReason` (unset = on) -- whether Live → Place Order needs a setup + reason + SL (off: ticket starts at 0.01 lot, no SL/TP, warnings only); enforced in `POST /api/orders`. |
 | `src/views/Login.vue` / `Register.vue` | Auth pages. |
 | `src/views/Checkout.vue` / `CheckoutSuccess.vue` | Upstream billing pages (unused in self-host). |
 

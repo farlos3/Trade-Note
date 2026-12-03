@@ -17,26 +17,28 @@ function pendingPriceError(side, type, px, tick) {
     return null
 }
 
+// sl null = none (only allowed when the caller let it be optional).
 function stopsError(side, px, sl, tp) {
-    if (!(sl > 0)) return 'A stop loss is required.'
+    if (sl != null && !(sl > 0)) return 'A stop loss is required.'
     if (tp != null && !(tp > 0)) return 'Invalid take profit.'
-    if (side === 'buy' && !(sl < px && (tp == null || tp > px))) return `For a buy, SL must be below and TP above the price (${px}).`
-    if (side === 'sell' && !(sl > px && (tp == null || tp < px))) return `For a sell, SL must be above and TP below the price (${px}).`
+    if (side === 'buy' && !((sl == null || sl < px) && (tp == null || tp > px))) return `For a buy, SL must be below and TP above the price (${px}).`
+    if (side === 'sell' && !((sl == null || sl > px) && (tp == null || tp < px))) return `For a sell, SL must be above and TP below the price (${px}).`
     return null
 }
 
-// A new entry: market, or a pending limit/stop. Setup + reason are mandatory unless the
-// user switched that off in Settings (requireSetupReason false); a setup that IS given
-// must still be one of theirs, since it becomes a Techniques tag on the trade.
+// A new entry: market, or a pending limit/stop. Setup, reason and a stop loss are
+// mandatory unless the user switched that off in Settings (requireSetupReason false);
+// a setup that IS given must still be one of theirs (it becomes a Techniques tag), and
+// a stop that IS given must still be on the right side.
 export function orderError(b, { allowedAccounts, setupNames, lotCap, tick, requireSetupReason = true }) {
     if (!allowedAccounts.includes(b.account)) return 'This account is not allowed to sync/trade (Settings).'
     if (!/^[A-Za-z0-9._#-]{1,20}$/.test(String(b.symbol || ''))) return 'Invalid symbol.'
     if (b.side !== 'buy' && b.side !== 'sell') return 'Side must be buy or sell.'
     const type = b.type || 'market'
     if (!['market', 'limit', 'stop'].includes(type)) return 'Order type must be market, limit or stop.'
-    const lot = Number(b.lot), sl = Number(b.sl), tp = optionalNum(b.tp)
+    const lot = Number(b.lot), sl = optionalNum(b.sl), tp = optionalNum(b.tp)
     if (!(lot > 0) || lot > lotCap) return `Lot must be above 0 and at most ${lotCap}.`
-    if (!(sl > 0)) return 'A stop loss is required.'
+    if (requireSetupReason ? !(sl > 0) : (sl != null && !(sl > 0))) return 'A stop loss is required.'
     if (tp != null && !(tp > 0)) return 'Invalid take profit.'
     const setup = String(b.setup || '')
     if ((requireSetupReason || setup) && !setupNames.includes(setup)) return 'Choose one of your setups.'
@@ -58,6 +60,7 @@ export function changeError(b, { target, tick }) {
     if (!target) return 'That position or order is no longer open.'
     const pendingType = target.kind ? (/stop limit/i.test(target.kind) ? 'stoplimit' : /limit/i.test(target.kind) ? 'limit' : 'stop') : null
     if (b.action === 'cancel') return pendingType ? null : 'Only pending orders can be cancelled here.'
+    if (b.action === 'close') return pendingType ? 'Cancel a pending order instead of closing it.' : null
     if (b.action !== 'modify') return 'Unknown action.'
     if (pendingType === 'stoplimit') return 'Stop-limit orders can only be cancelled here.'
     if (!tick) return 'No live price for this symbol; is it in MT5 Market Watch?'

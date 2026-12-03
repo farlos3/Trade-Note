@@ -353,12 +353,27 @@ class NativeBackend:
 
     def execute_order(self, o, check_only=False):
         """Run one request queued in TradeNote: open (market / limit / stop), modify
-        (SL/TP, or a pending order's price) or cancel a pending order. Returns the
+        (SL/TP, or a pending order's price), cancel a pending order, or close one
+        position / all the positions the page listed (close, closeAll). Returns the
         dict the server's /api/orders/<id>/result expects. check_only runs MT5's
         own order_check and never sends -- a dry run against the real terminal."""
         ai = mt5.account_info()
         if ai is None or f"{ai.login}@{ai.server}" != o.get("account"):
             return {"ok": False, "message": f"Terminal is logged into {getattr(ai, 'login', '?')}, not {o.get('account')}."}
+        if o.get("action") == "closeAll":
+            # The positions the page showed; each one closed on its own.
+            results = [self.execute_order({**o, "action": "close", "ticket": t}, check_only)
+                       for t in (o.get("tickets") or [])]
+            done = sum(1 for r in results if r.get("ok"))
+            fails = [r["message"] for r in results if not r.get("ok")]
+            return {"ok": done > 0 and not fails, "message": f"Closed {done}/{len(results)}."
+                    + (" " + " | ".join(fails[:3]) if fails else "")}
+        if o.get("action") == "close":
+            pos = mt5.positions_get(ticket=int(o["ticket"]))
+            if not pos:
+                return {"ok": False, "message": f"Position {o['ticket']} is already closed."}
+            o = {**o, "symbol": pos[0].symbol, "side": "buy" if pos[0].type == 0 else "sell",
+                 "volume": pos[0].volume}
         sym = o["symbol"]
         info = mt5.symbol_info(sym)
         if info is None or not mt5.symbol_select(sym, True):
@@ -370,7 +385,17 @@ class NativeBackend:
         fillings = [m for bit, m in ((1, mt5.ORDER_FILLING_FOK), (2, mt5.ORDER_FILLING_IOC))
                     if info.filling_mode & bit] + [mt5.ORDER_FILLING_RETURN]
 
-        if action == "cancel":
+        if action == "close":
+            tick = mt5.symbol_info_tick(sym)
+            if tick is None:
+                return {"ok": False, "message": f"No price for {sym}."}
+            # The opposite deal against this position closes it whole.
+            req = {"action": mt5.TRADE_ACTION_DEAL, "position": int(o["ticket"]), "symbol": sym,
+                   "volume": o["volume"], "type": mt5.ORDER_TYPE_SELL if buy else mt5.ORDER_TYPE_BUY,
+                   "price": tick.bid if buy else tick.ask, "deviation": 50, "magic": 20261121,
+                   "comment": "TN close", "type_time": mt5.ORDER_TIME_GTC}
+            what = f"Closed {o['volume']} {sym} #{o['ticket']}."
+        elif action == "cancel":
             req = {"action": mt5.TRADE_ACTION_REMOVE, "order": int(o["ticket"])}
             what = f"Cancelled order {o['ticket']}."
         elif action == "modify" and o.get("target") == "pending":
@@ -410,7 +435,7 @@ class NativeBackend:
         if action != "cancel":
             # Take the first filling mode the terminal accepts (only openings use it).
             chk = None
-            for f in (fillings if action == "open" else [None]):
+            for f in (fillings if action in ("open", "close") else [None]):
                 if f is not None:
                     req["type_filling"] = f
                 chk = mt5.order_check(req)
@@ -428,6 +453,8 @@ class NativeBackend:
             return {"ok": False, "retcode": getattr(r, "retcode", 0),
                     "message": f"Rejected: {getattr(r, 'comment', mt5.last_error())}"}
         out = {"ok": True, "retcode": r.retcode, "message": what}
+        if action == "close":
+            out["message"] = f"{what[:-1]} at {r.price}."
         if action == "open":
             # A fill's position id comes from its deal; a pending order's future
             # position takes the order ticket, which is also the fallback here.
