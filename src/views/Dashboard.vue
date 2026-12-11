@@ -301,21 +301,31 @@ function renderEquityChart() {
        a markLine (not an extra series) so cash flows never enter the legend or
        the axis scale -- they're an annotation on the Equity curve, not a third
        quantity to compare against. */
+    // One mark per day: a deposit and a withdrawal on the same day share an x, so
+    // two marks would print their labels on top of each other. One label, two colours.
     const marks = []
-    s.deposits.forEach((amt, i) => {
-        if (amt > 0) marks.push({
-            xAxis: s.dates[i], amount: amt,
-            lineStyle: { color: DEPOSIT_COLOR }, label: { color: DEPOSIT_COLOR, formatter: () => `+${useTwoDecCurrencyFormat(amt)}` },
-        })
-    })
-    s.withdrawals.forEach((amt, i) => {
-        if (amt > 0) marks.push({
-            xAxis: s.dates[i], amount: amt,
-            lineStyle: { color: WITHDRAW_COLOR }, label: { color: WITHDRAW_COLOR, formatter: () => `-${useTwoDecCurrencyFormat(amt)}` },
+    s.dates.forEach((date, i) => {
+        const dep = s.deposits[i] || 0
+        const wd = s.withdrawals[i] || 0
+        if (dep <= 0 && wd <= 0) return
+        const parts = []
+        if (dep > 0) parts.push(`{dep|+${useTwoDecCurrencyFormat(dep)}}`)
+        if (wd > 0) parts.push(`{wd|-${useTwoDecCurrencyFormat(wd)}}`)
+        marks.push({
+            xAxis: date,
+            lineStyle: { color: dep > 0 ? DEPOSIT_COLOR : WITHDRAW_COLOR },
+            label: { formatter: () => parts.join('  ') },
         })
     })
     const cashFlowMarkLine = marks.length
-        ? { silent: true, symbol: 'none', lineStyle: { width: 1, type: 'dotted' }, label: { show: true, position: 'insideEndTop', fontSize: 10 }, data: marks }
+        ? {
+            silent: true, symbol: 'none', lineStyle: { width: 1, type: 'dotted' },
+            label: {
+                show: true, position: 'insideEndTop', fontSize: 10,
+                rich: { dep: { color: DEPOSIT_COLOR, fontSize: 10 }, wd: { color: WITHDRAW_COLOR, fontSize: 10 } },
+            },
+            data: marks,
+        }
         : undefined
 
     equityChart.setOption({

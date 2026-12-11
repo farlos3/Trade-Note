@@ -409,22 +409,23 @@ function renderChart() {
     const txArr = (arr) => arr.map(txVal)
 
     // Cash flow marks (historical only)
+    // One mark per day: a deposit and a withdrawal on the same day share an x, so
+    // two marks would print their labels on top of each other. One label, two colours.
     const cashMarks = []
-    eq.withdrawals.forEach((amt, i) => {
-        if (amt > 0) cashMarks.push({
-            xAxis: eq.dates[i], amount: amt,
-            lineStyle: { color: WITHDRAW_COLOR, width: 1, type: 'dotted' },
-            label: { color: WITHDRAW_COLOR, fontSize: 10, formatter: () => `WD −${fmt(amt, 0)}` },
-        })
-    })
-    eq.deposits.forEach((amt, i) => {
-        if (amt > 0) cashMarks.push({
-            xAxis: eq.dates[i], amount: amt,
-            lineStyle: { color: DEPOSIT_COLOR, width: 1, type: 'dotted' },
+    eq.dates.forEach((date, i) => {
+        const dep = eq.deposits[i] || 0
+        const wd = eq.withdrawals[i] || 0
+        if (dep <= 0 && wd <= 0) return
+        const parts = []
+        if (dep > 0) parts.push(`{dep|${start.value > 0 && dep >= start.value * 0.8 ? 'Reset' : 'Dep'} +${fmt(dep, 0)}}`)
+        if (wd > 0) parts.push(`{wd|WD −${fmt(wd, 0)}}`)
+        cashMarks.push({
+            xAxis: date,
+            lineStyle: { color: dep > 0 ? DEPOSIT_COLOR : WITHDRAW_COLOR, width: 1, type: 'dotted' },
             label: {
-                color: DEPOSIT_COLOR,
                 fontSize: 10,
-                formatter: () => (start.value > 0 && amt >= start.value * 0.8 ? `Reset +${fmt(amt, 0)}` : `Dep +${fmt(amt, 0)}`),
+                formatter: () => parts.join('  '),
+                rich: { dep: { color: DEPOSIT_COLOR, fontSize: 10 }, wd: { color: WITHDRAW_COLOR, fontSize: 10 } },
             },
         })
     })
