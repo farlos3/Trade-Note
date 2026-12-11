@@ -197,6 +197,21 @@ if [[ "$SKIP_DOCKER" -eq 0 ]]; then
     exit 1
   fi
 
+  # The build's base image (FROM in docker/Dockerfile). Some networks cannot reach
+  # Docker Hub's download CDN at all (build dies with "failed to resolve source
+  # metadata ... EOF"), so when it is missing locally and Docker Hub fails, fetch
+  # the identical image from Google's Docker Hub mirror and tag it under its name.
+  if [[ "$BUILD" -eq 1 ]]; then
+    base_image=$(awk 'toupper($1)=="FROM"{print $2; exit}' docker/Dockerfile)
+    if [[ -n "$base_image" ]] && ! docker image inspect "$base_image" >/dev/null 2>&1; then
+      if ! docker pull "$base_image" >/dev/null 2>&1; then
+        warn "Docker Hub unreachable for $base_image -- pulling it from mirror.gcr.io instead."
+        docker pull "mirror.gcr.io/library/$base_image" && docker tag "mirror.gcr.io/library/$base_image" "$base_image" \
+          || warn "Mirror pull failed too; the build below will report the error."
+      fi
+    fi
+  fi
+
   compose_cmd=(docker compose -f "$COMPOSE_FILE" up -d)
   [[ "$BUILD" -eq 1 ]] && compose_cmd+=(--build)
   echo "${APP_ENV:+NODE_ENV=$APP_ENV }${compose_cmd[*]}"

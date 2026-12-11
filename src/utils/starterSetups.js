@@ -29,14 +29,18 @@ const TRUMP_RULES = `
   - (ไม่ควรทำ High ใหม่หลังจาก Clear Liquidity + ใน Swing ต่อมาก็ไม่ควร break swing ก่อนหน้า และถ้ากราฟทำ pattern ฝั่งตรงข้ามให้ weight decision น้อยได้เลย)
 TP atleast 2,000 pips`
 
-// Entry + exit rules every MSS setup ends with.
-const MSS_ENTRY = `
+// Entry + exit rules every MSS setup ends with; the Sell side mirrors the SL.
+const PD_ENTRY = `
 PD-Array or Key Level for Entry
   - Breaker Block
   - Orderblock
-  - Key Level
+  - Key Level`
+const MSS_ENTRY_BUY = `${PD_ENTRY}
 [Optional] Create Support/PA Buy
 Lower Low that SL`
+const MSS_ENTRY_SELL = `${PD_ENTRY}
+[Optional] Create Support/PA
+Higher High that SL`
 
 const STARTER_SETUPS = [
     { name: 'Trump Trump', side: 'any', image: trumpTrumpImg, rules: TRUMP_RULES },
@@ -50,8 +54,13 @@ const STARTER_SETUPS = [
 Bias Trend
 Wait for build base
   - Demand line
+รอ Break โครงสร้างภาพย่อย
 Unnecessary, it's best to have.
   - Liquidity Sweep
+Entry with PD-Array
+  - FVG
+  - Base Demand/supply
+  - Key Level ก่อนถึงแนวรับ-ต้าน
 TP/SL more than 1.5`,
     },
     {
@@ -60,7 +69,7 @@ TP/SL more than 1.5`,
         image: mssLqBuyImg,
         rules: `
 Sell-Side Liquidity
-Market Structure Shift (Break of Structure)${MSS_ENTRY}
+Market Structure Shift (Break of Structure)${MSS_ENTRY_BUY}
 Atleast TP 1:1.5`,
     },
     {
@@ -68,7 +77,7 @@ Atleast TP 1:1.5`,
         side: 'buy',
         image: mssPdArrayBuyImg,
         rules: `
-Market Structure Shift (Break of Structure)${MSS_ENTRY}
+Market Structure Shift (Break of Structure)${MSS_ENTRY_BUY}
 Atleast TP 1:1.5`,
     },
     {
@@ -77,7 +86,7 @@ Atleast TP 1:1.5`,
         image: mssLqSellImg,
         rules: `
 Buy-Side Liquidity
-Market Structure Shift (Break of Structure)${MSS_ENTRY}
+Market Structure Shift (Break of Structure)${MSS_ENTRY_SELL}
 Atleast TP 1:1.5`,
     },
 ]
