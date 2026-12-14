@@ -289,6 +289,13 @@ const equitySeries = computed(() => {
 const DEPOSIT_COLOR = '#00CA73'
 const WITHDRAW_COLOR = '#c084fc'
 
+// Which cash-flow marks the Equity chart draws; a per-browser view choice.
+const readFlag = (k) => { try { return localStorage.getItem(k) !== 'false' } catch { return true } }
+const showDeposits = ref(readFlag('dashEquityShowDeposits'))
+const showWithdrawals = ref(readFlag('dashEquityShowWithdrawals'))
+watch(showDeposits, (v) => { try { localStorage.setItem('dashEquityShowDeposits', String(v)) } catch { /* ignore */ } })
+watch(showWithdrawals, (v) => { try { localStorage.setItem('dashEquityShowWithdrawals', String(v)) } catch { /* ignore */ } })
+
 const equityChartEl = ref(null)
 let equityChart = null
 function renderEquityChart() {
@@ -305,8 +312,8 @@ function renderEquityChart() {
     // two marks would print their labels on top of each other. One label, two colours.
     const marks = []
     s.dates.forEach((date, i) => {
-        const dep = s.deposits[i] || 0
-        const wd = s.withdrawals[i] || 0
+        const dep = showDeposits.value ? (s.deposits[i] || 0) : 0
+        const wd = showWithdrawals.value ? (s.withdrawals[i] || 0) : 0
         if (dep <= 0 && wd <= 0) return
         const parts = []
         if (dep > 0) parts.push(`{dep|+${useTwoDecCurrencyFormat(dep)}}`)
@@ -326,7 +333,7 @@ function renderEquityChart() {
             },
             data: marks,
         }
-        : undefined
+        : { data: [] }   // explicit empty: setOption merges, so undefined would keep the old marks
 
     equityChart.setOption({
         backgroundColor: 'transparent',
@@ -370,7 +377,7 @@ onUnmounted(() => {
     if (dashboardRefreshTimer) clearInterval(dashboardRefreshTimer)
     window.removeEventListener('resize', handleResize)
 })
-watch([equitySeries, renderData], () => nextTick(renderEquityChart))
+watch([equitySeries, renderData, showDeposits, showWithdrawals], () => nextTick(renderEquityChart))
 
 
 </script>
@@ -579,7 +586,17 @@ watch([equitySeries, renderData], () => nextTick(renderEquityChart))
                                 <!-- EQUITY (real balance: start + P&L, drops on withdrawals) -->
                                 <div class="col-12 mb-3" v-if="equitySeries">
                                     <div class="dailyCard">
-                                        <h6>Equity</h6>
+                                        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+                                            <h6 class="mb-0">Equity</h6>
+                                            <div class="d-flex gap-1" role="group" aria-label="Cash-flow marks">
+                                                <button type="button" class="btn btn-sm py-0 px-2 flowToggle dep"
+                                                    :class="{ active: showDeposits }" :aria-pressed="showDeposits"
+                                                    v-on:click="showDeposits = !showDeposits">Deposits</button>
+                                                <button type="button" class="btn btn-sm py-0 px-2 flowToggle wd"
+                                                    :class="{ active: showWithdrawals }" :aria-pressed="showWithdrawals"
+                                                    v-on:click="showWithdrawals = !showWithdrawals">Withdrawals</button>
+                                            </div>
+                                        </div>
                                         <div ref="equityChartEl" class="chartClass"></div>
                                     </div>
                                 </div>
@@ -808,6 +825,16 @@ watch([equitySeries, renderData], () => nextTick(renderEquityChart))
 </template>
 
 <style scoped>
+/* Equity chart: show/hide the deposit and withdrawal marks (same hues as the marks). */
+.flowToggle {
+    font-size: 0.75rem;
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    color: rgba(255, 255, 255, 0.45);
+    background: transparent;
+}
+.flowToggle.dep.active { color: #00CA73; border-color: #00CA73; }
+.flowToggle.wd.active { color: #c084fc; border-color: #c084fc; }
+
 /* Hero stat tiles (Total Trades / Profit / Win Rate) — bigger + emphasized. */
 .statCardHero {
     min-height: 7rem;
