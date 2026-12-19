@@ -27,7 +27,9 @@ jobs:
       - name: Unit tests
         run: for t in src/utils/*.test.mjs; do echo "== $t"; node "$t"; done
       - name: MT5 sync guard tests
-        run: python3 mt5-sync/test_sync_guards.py
+        run: |
+          pip install -q requests openpyxl   # mt5_sync.py imports them at load
+          python3 mt5-sync/test_sync_guards.py
       - name: Build
         run: npx vite build
 
