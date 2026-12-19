@@ -3,7 +3,7 @@ import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import * as echarts from 'echarts'
 import PlanSelector from '../components/PlanSelector.vue'
 import RiskLotCalculator from '../components/RiskLotCalculator.vue'
-import RiskSimulator from '../components/RiskSimulator.vue'
+import MonteCarloSim from '../components/MonteCarloSim.vue'
 import FpDate from '../components/FpDate.vue'
 import { activePlan, addTradeTier, removeTradeTier } from '../utils/planStore'
 import { activeAccount } from '../utils/mt5Accounts'
@@ -18,7 +18,6 @@ import {
 const TABS = [
     { id: 'plan', label: 'Per-Trade Plan', icon: 'uil-chart-line' },
     { id: 'lotCalc', label: 'Risk & Lot Size', icon: 'uil-balance-scale' },
-    { id: 'riskSim', label: 'Risk Simulator', icon: 'uil-chart-growth' },
 ]
 const storedTab = localStorage.getItem('tradenote_plan_tab')
 const activeTab = ref(TABS.some((t) => t.id === storedTab) ? storedTab : 'plan')
@@ -931,14 +930,15 @@ watch([projection, tracker, goal, activeTab], async ([p, , , tab]) => {
             <p class="txt-small text-muted mt-3">
                 <i class="uil uil-exclamation-triangle me-1"></i>Projections are hypothetical: they assume consecutive
                 winning trades at your target with full compounding. Use position sizing &amp; risk management on every trade.
+                The Monte Carlo below shows the same plan with losses in it.
             </p>
+
+            <!-- ==================== MONTE CARLO: THE PLAN WITH LOSSES IN IT ==================== -->
+            <MonteCarloSim class="mt-3" :plan-pct="!isAmountMode && !hasTiers && tradePct > 0 ? tradePct : null" />
         </template>
 
         <!-- ==================== TAB 2: RISK & LOT SIZE CALCULATOR ==================== -->
-        <RiskLotCalculator v-else-if="activeTab === 'lotCalc'" />
-
-        <!-- ==================== TAB 3: PER-TRADE RISK SIMULATOR ==================== -->
-        <RiskSimulator v-else />
+        <RiskLotCalculator v-else />
     </div>
 </template>
 

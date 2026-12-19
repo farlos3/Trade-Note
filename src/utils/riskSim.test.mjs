@@ -1,5 +1,5 @@
 // Run: node src/utils/riskSim.test.mjs
-import { growthPerTrade, tradesToGoal, lossStreakDD, lossesBeforeLimit, monteCarlo } from './riskSim.js'
+import { expectancyR, breakEvenWinRate, kellyPct, growthPerTrade, tradesToGoal, lossStreakDD, lossesBeforeLimit, monteCarlo } from './riskSim.js'
 
 let failures = 0
 const check = (name, cond) => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}`); if (!cond) failures++ }
@@ -10,6 +10,14 @@ check('2 losses at 15% = 27.75% DD', near(lossStreakDD(15, 2), 27.75))
 check('15% risk, 30% limit -> 2 losses', lossesBeforeLimit(15, 30) === 2)
 check('40% risk, 30% limit -> 0 losses', lossesBeforeLimit(40, 30) === 0)
 check('10% risk, 30% limit -> 3 losses (27.1%)', lossesBeforeLimit(10, 30) === 3)
+
+// Edge: 60% at RR 1 -> +0.2R, break-even 50%, Kelly 20%.
+check('expectancy 60% RR1 = +0.2R', near(expectancyR(0.6, 1), 0.2))
+check('break-even WR at RR 2 = 33.3%', near(breakEvenWinRate(2), 1 / 3))
+check('Kelly 60% RR1 = 20%', near(kellyPct(0.6, 1), 20))
+// Positive expectancy, shrinking account: 55% RR1 at 25% risk (over ~2x Kelly 10%).
+check('+EV but over-risked does not grow', expectancyR(0.55, 1) > 0 && growthPerTrade(0.55, 25, 1) < 0)
+check('...while Kelly risk does grow', growthPerTrade(0.55, 10, 1) > 0)
 
 // Breakeven coin flip at RR 1 shrinks the account (volatility drag), so no goal.
 check('50% WR, RR 1 does not grow', growthPerTrade(0.5, 10, 1) < 0)
@@ -22,12 +30,14 @@ check('100% WR doubles in 8 trades', tradesToGoal(100, 200, 1, 10, 1) === 8)
 const lose = monteCarlo({ start: 100, goal: 200, winRate: 0, riskPct: 15, rr: 1, tradesPerDay: 5, dailyLimitPct: 30, days: 1, paths: 1, rand: () => 0.99 })
 check('limit stops the losing day at -27.75%', near(lose.paths[0].series[1], 72.25))
 const noLimit = monteCarlo({ start: 100, goal: 200, winRate: 0, riskPct: 15, rr: 1, tradesPerDay: 5, days: 1, paths: 1, rand: () => 0.99 })
+check('limit day counted, 2 losses taken', lose.paths[0].limitDays === 1 && lose.paths[0].losses === 2)
 check('without the limit all 5 trades lose', near(noLimit.paths[0].series[1], 100 * 0.85 ** 5))
 
 // Always win: reaches the goal and stops there.
 const win = monteCarlo({ start: 100, goal: 200, winRate: 1, riskPct: 10, rr: 1, tradesPerDay: 3, days: 10, paths: 3, rand: () => 0 })
 check('all-win paths reach the goal on day 3 (8 trades)', win.paths.every((x) => x.reachedDay === 3))
 check('series ends (null) after the goal', win.paths[0].series[4] === null)
+check('8 wins counted', win.paths[0].wins === 8 && win.paths[0].losses === 0)
 check('success rate 100%, no drawdown', win.successRate === 1 && win.worstDD === 0)
 
 if (failures) { console.log(`\n${failures} FAILED`); process.exit(1) }

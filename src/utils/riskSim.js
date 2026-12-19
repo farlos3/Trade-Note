@@ -15,6 +15,19 @@ export function growthPerTrade(winRate, riskPct, rr) {
     return winRate * Math.log(1 + r * rr) + (1 - winRate) * Math.log(1 - r)
 }
 
+/** Classic expectancy per trade in R (multiples of the amount risked): WR*RR - (1-WR). */
+export const expectancyR = (winRate, rr) => winRate * rr - (1 - winRate)
+
+/** Win rate at which this RR breaks even on expectancy: 1 / (1 + RR). */
+export const breakEvenWinRate = (rr) => 1 / (1 + rr)
+
+/**
+ * Kelly fraction, in % of the balance to risk per trade: WR - (1-WR)/RR. The risk
+ * that maximises compounded growth; risking more than twice it shrinks the account
+ * even with a positive edge. <= 0 means there is no edge to size.
+ */
+export const kellyPct = (winRate, rr) => (winRate - (1 - winRate) / rr) * 100
+
 /** Trades needed on the expected path; 0 if already there, null if it never gets there. */
 export function tradesToGoal(start, goal, winRate, riskPct, rr) {
     if (!(start > 0) || !(goal > 0)) return null
@@ -51,14 +64,15 @@ export function monteCarlo({
         let peak = start
         let maxDD = 0
         let reachedDay = null
+        let wins = 0, losses = 0, limitDays = 0
         const series = [start]
         for (let d = 1; d <= days; d++) {
             if (reachedDay != null) { series.push(null); continue }
             const dayOpen = bal
             for (let t = 0; t < perDay; t++) {
                 // Skip a trade whose loss would take the day past the limit (matches lossesBeforeLimit).
-                if (dailyLimitPct != null && (dayOpen - bal * (1 - r)) / dayOpen * 100 > dailyLimitPct + 1e-9) break
-                bal = rand() < winRate ? bal * (1 + r * rr) : bal * (1 - r)
+                if (dailyLimitPct != null && (dayOpen - bal * (1 - r)) / dayOpen * 100 > dailyLimitPct + 1e-9) { limitDays++; break }
+                if (rand() < winRate) { bal *= 1 + r * rr; wins++ } else { bal *= 1 - r; losses++ }
                 if (bal > peak) peak = bal
                 maxDD = Math.max(maxDD, (peak - bal) / peak * 100)
                 if (bal >= goal) break
@@ -66,7 +80,7 @@ export function monteCarlo({
             series.push(bal)
             if (bal >= goal) reachedDay = d
         }
-        out.push({ id: p, series, final: bal, maxDD, reachedDay })
+        out.push({ id: p, series, final: bal, maxDD, reachedDay, wins, losses, limitDays })
     }
     // Fastest to the goal first, then the highest balance among those that never got there.
     const ranked = [...out].sort((a, b) => {
