@@ -35,6 +35,7 @@ services:
     # in memory only, so a wake-up starts with an empty Live page until MT5 pushes.
     # Move to `starter` if that wait or restarts become a nuisance.
     plan: free
+    autoDeployTrigger: "off"  # GitHub Actions deploys after tests pass (.github/workflows/deploy.yml)
     # "/" and not /api/parseAppId: that route is POST-only, and a health check is a
     # GET. Note the app binds its port BEFORE Parse Server finishes connecting to
     # Mongo, and only registers routes after -- so if Atlas refuses the connection

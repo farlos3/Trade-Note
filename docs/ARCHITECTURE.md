@@ -72,6 +72,7 @@ terminal, a config and an agent per account — not set up.
 | `vite.config.js` | Vite build/dev config. `optimizeDeps.include` + `server.warmup` to cut first-visit lazy-compile lag. |
 | `requiredClasses.json` | Parse schema — the classes/columns TradeNote provisions on boot. |
 | `render.yaml`, `captain-definition`, `docs/DEPLOY.md` | Hosting/deploy configs (Render, CapRover). |
+| `.github/workflows/deploy.yml` | CI/CD: every push/PR runs `src/utils/*.test.mjs`, `mt5-sync/test_sync_guards.py` and `vite build`; on `main` it then deploys that commit with the Render CLI (`render deploys create --commit --wait`, secrets `RENDER_API_KEY`, `RENDER_SERVICE_ID`) and smoke-tests the URL. Render auto-deploy is off (`autoDeployTrigger` in render.yaml). |
 | `docs/DEPLOY-RENDER.md` | Render deploy checklist for this fork (Atlas, MT5 pushing from the PC, two R2 buckets, verify/rollback/troubleshooting). |
 | `.env.example` | Env template (Mongo, Parse app id/master key, R2, MT5 login, `ANTHROPIC_API_KEY`, `ANALYSIS_MODEL`, `OVERTRADE_LOT_CAP`). Real `.env` is gitignored. |
 | `.mcp.json` | Claude Code MCP registration for the local `mcp-server`. |

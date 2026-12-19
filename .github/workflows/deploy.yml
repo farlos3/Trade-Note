@@ -1,0 +1,56 @@
+# CI/CD: test + build on every push/PR; on main, deploy to Render with the Render CLI.
+# Needs repo secrets RENDER_API_KEY (Render Account Settings > API Keys) and
+# RENDER_SERVICE_ID (srv-..., from the service URL). Render's own auto-deploy must be
+# off (render.yaml autoDeployTrigger), or every push deploys twice and skips the tests.
+name: ci-cd
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false   # never cut a deploy off half-way
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22        # same as docker/Dockerfile
+          cache: npm
+      - run: npm ci
+      - name: Unit tests
+        run: for t in src/utils/*.test.mjs; do echo "== $t"; node "$t"; done
+      - name: MT5 sync guard tests
+        run: python3 mt5-sync/test_sync_guards.py
+      - name: Build
+        run: npx vite build
+
+  deploy:
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+      CI: true
+      RENDER_CLI_VERSION: 2.45.0
+    steps:
+      - name: Install Render CLI
+        run: |
+          curl -fsSL -o render.zip "https://github.com/render-oss/cli/releases/download/v${RENDER_CLI_VERSION}/cli_${RENDER_CLI_VERSION}_linux_amd64.zip"
+          unzip -q render.zip "cli_v${RENDER_CLI_VERSION}"
+          sudo mv "cli_v${RENDER_CLI_VERSION}" /usr/local/bin/render
+      - name: Deploy this commit
+        run: render deploys create "${{ secrets.RENDER_SERVICE_ID }}" --commit "$GITHUB_SHA" --wait --confirm -o text
+      - name: Smoke test
+        run: |
+          for i in $(seq 1 12); do
+            curl -fsS -o /dev/null --max-time 60 https://tradenote-e1ev.onrender.com/ && exit 0
+            sleep 10
+          done
+          echo "app did not answer after deploy"; exit 1
