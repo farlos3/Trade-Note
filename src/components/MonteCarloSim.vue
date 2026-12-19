@@ -179,13 +179,13 @@ const chartEl = ref(null)
 let chart = null
 const INK_MUTED = 'rgba(237,240,247,0.55)'
 const GREY = 'rgba(148,163,184,0.08)'   // faint: 1,000 overlapping lines read as a density cloud
+const idOf = (e) => (typeof e.seriesId === 'string' && e.seriesId.startsWith('p') ? Number(e.seriesId.slice(1)) : null)
 function render() {
     if (!chartEl.value || !mc.value) return
     // The chart div sits under v-if, so it can be a new element since the last render.
     if (chart && chart.getDom() !== chartEl.value) { chart.dispose(); chart = null }
     if (!chart) {
         chart = echarts.init(chartEl.value)
-        const idOf = (e) => (typeof e.seriesId === 'string' && e.seriesId.startsWith('p') ? Number(e.seriesId.slice(1)) : null)
         chart.on('mouseover', (e) => { const id = idOf(e); if (id != null) hoverId.value = id })
         chart.on('mouseout', () => { hoverId.value = null })
         chart.on('click', (e) => { const id = idOf(e); if (id != null) pinnedId.value = pinnedId.value === id ? null : id })
@@ -236,7 +236,20 @@ function render() {
             // item, not axis: an axis tooltip marks a point on all 1,000 lines
             trigger: 'item', backgroundColor: 'rgba(20,22,28,0.95)', borderColor: 'rgba(255,255,255,0.1)',
             textStyle: { color: 'rgba(237,240,247,0.92)', fontSize: 12 },
-            formatter: (i) => (i.value == null ? '' : `${i.marker}${i.seriesName}<br/>Day ${i.dataIndex}: ${fmt(i.value)}`),
+            formatter: (i) => {
+                if (i.value == null) return ''
+                const s0 = start.value, pl = i.value - s0
+                const col = pl >= 0 ? '#00CA73' : '#F6465D', sign = pl >= 0 ? '+' : '−'
+                const rows = [`${i.marker}<b>${i.seriesName}</b> · Day ${i.dataIndex}`,
+                    `Balance: <b>${fmt(i.value)}</b>`,
+                    `P/L: <span style="color:${col}">${sign}${fmt(Math.abs(pl))} (${sign}${fmt(Math.abs(pl / s0 * 100), 1)}%)</span>`]
+                const x = mc.value?.paths[idOf(i)]
+                if (x) {
+                    rows.push(`End: ${fmt(x.final)} · Goal: ${x.reachedDay != null ? `day ${x.reachedDay}` : 'not reached'}`)
+                    rows.push(`Max DD: <span style="color:#F6465D">−${fmt(x.maxDD, 1)}%</span> · ${x.wins}W / ${x.losses}L`)
+                }
+                return rows.join('<br/>')
+            },
         },
         xAxis: { type: 'category', data: Array.from({ length: DAYS + 1 }, (_, i) => i), axisLabel: { color: INK_MUTED, fontSize: 10 }, name: 'trading days', nameLocation: 'middle', nameGap: 22, nameTextStyle: { color: INK_MUTED, fontSize: 10 } },
         yAxis: { type: 'value', scale: true, splitLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } }, axisLabel: { color: INK_MUTED, fontSize: 10, formatter: (v) => fmtCompact(v, 0) } },
