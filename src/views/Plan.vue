@@ -17,6 +17,7 @@ import {
 /* ---- Top-level sub-tabs inside Trading Plan ---- */
 const TABS = [
     { id: 'plan', label: 'Per-Trade Plan', icon: 'uil-chart-line' },
+    { id: 'monte', label: 'Monte Carlo Simulation', icon: 'uil-chart-growth' },
     { id: 'lotCalc', label: 'Risk & Lot Size', icon: 'uil-balance-scale' },
 ]
 const storedTab = localStorage.getItem('tradenote_plan_tab')
@@ -930,12 +931,11 @@ watch([projection, tracker, goal, activeTab], async ([p, , , tab]) => {
             <p class="txt-small text-muted mt-3">
                 <i class="uil uil-exclamation-triangle me-1"></i>Projections are hypothetical: they assume consecutive
                 winning trades at your target with full compounding. Use position sizing &amp; risk management on every trade.
-                The Monte Carlo below shows the same plan with losses in it.
             </p>
-
-            <!-- ==================== MONTE CARLO: THE PLAN WITH LOSSES IN IT ==================== -->
-            <MonteCarloSim class="mt-3" :plan-pct="!isAmountMode && !hasTiers && tradePct > 0 ? tradePct : null" />
         </template>
+
+        <!-- ==================== TAB: MONTE CARLO (the plan with losses in it) ==================== -->
+        <MonteCarloSim v-else-if="activeTab === 'monte'" :plan-pct="!isAmountMode && !hasTiers && tradePct > 0 ? tradePct : null" />
 
         <!-- ==================== TAB 2: RISK & LOT SIZE CALCULATOR ==================== -->
         <RiskLotCalculator v-else />

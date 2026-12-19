@@ -201,7 +201,7 @@ function render() {
                 id: `p${x.id}`, data: x.series, showSymbol: false, connectNulls: false, triggerLineEvent: true,
                 lineStyle: { width: h ? 2.4 : 1, color: h ? h[0] : GREY },
                 itemStyle: { color: h ? h[0] : GREY },
-                emphasis: { focus: 'none', lineStyle: { width: 2.4, color: h ? h[0] : '#f5c542' } },
+                emphasis: { focus: 'self', blurScope: 'coordinateSystem', lineStyle: { width: 2.4, color: h ? h[0] : '#f5c542' } },
             }
         })
     // The Per-Trade Plan's own projection: every trade a win at planPct, same trades/day.
@@ -233,12 +233,10 @@ function render() {
         animation: false,   // 1,000 lines
         grid: { left: 56, right: 16, top: 16, bottom: 32 },
         tooltip: {
-            trigger: 'axis', backgroundColor: 'rgba(20,22,28,0.95)', borderColor: 'rgba(255,255,255,0.1)',
+            // item, not axis: an axis tooltip marks a point on all 1,000 lines
+            trigger: 'item', backgroundColor: 'rgba(20,22,28,0.95)', borderColor: 'rgba(255,255,255,0.1)',
             textStyle: { color: 'rgba(237,240,247,0.92)', fontSize: 12 },
-            formatter: (items) => {
-                const rows = items.filter((i) => i.value != null && !i.seriesName.startsWith('Path'))
-                return [`Day ${items[0]?.axisValue}`, ...rows.map((i) => `${i.marker}${i.seriesName}: ${fmt(i.value)}`)].join('<br/>')
-            },
+            formatter: (i) => (i.value == null ? '' : `${i.marker}${i.seriesName}<br/>Day ${i.dataIndex}: ${fmt(i.value)}`),
         },
         xAxis: { type: 'category', data: Array.from({ length: DAYS + 1 }, (_, i) => i), axisLabel: { color: INK_MUTED, fontSize: 10 }, name: 'trading days', nameLocation: 'middle', nameGap: 22, nameTextStyle: { color: INK_MUTED, fontSize: 10 } },
         yAxis: { type: 'value', scale: true, splitLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } }, axisLabel: { color: INK_MUTED, fontSize: 10, formatter: (v) => fmtCompact(v, 0) } },
@@ -262,12 +260,14 @@ onBeforeUnmount(() => { window.removeEventListener('resize', onResize); if (char
         </div>
 
         <div class="rsInputs mt-3">
-            <div>
-                <label class="rsLabel">Start balance</label>
-                <div class="rsSeg mb-1" role="group" aria-label="Start balance">
+            <div class="rsStartCell">
+                <div class="rsLabelRow">
+                <label class="rsLabel mb-0">Start balance</label>
+                <div class="rsSeg" role="group" aria-label="Start balance">
                     <button type="button" :class="{ active: p.startMode === 'plan' }" v-on:click="p.startMode = 'plan'">Plan</button>
                     <button type="button" :class="{ active: p.startMode === 'current' }" v-on:click="p.startMode = 'current'">Current</button>
                     <button type="button" :class="{ active: p.startMode === 'custom' }" v-on:click="pickCustom">Custom</button>
+                </div>
                 </div>
                 <input v-if="p.startMode === 'custom'" type="number" min="1" step="10" class="form-control form-control-sm" v-model.number="p.customStart" />
                 <div v-else class="rsStatic">{{ start > 0 ? fmt(start) : '—' }}</div>
@@ -440,6 +440,7 @@ onBeforeUnmount(() => { window.removeEventListener('resize', onResize); if (char
 .rsInputs {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+    align-items: end;
     gap: 0.75rem;
 }
 .rsLabel, .rsTileLabel {
@@ -501,11 +502,13 @@ onBeforeUnmount(() => { window.removeEventListener('resize', onResize); if (char
 }
 .rsLink { background: transparent; padding: 0; text-decoration: underline; }
 .rsWarn { font-size: 0.8rem; color: #F6465D; background: rgba(246, 70, 93, 0.08); border: 1px solid rgba(246, 70, 93, 0.35); border-radius: 0.4rem; padding: 0.45rem 0.7rem; }
+.rsStartCell { grid-column: span 2; }
+.rsLabelRow { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; margin-bottom: 0.25rem; }
 .rsSeg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 0.4rem; background: rgba(255, 255, 255, 0.04); }
 .rsSeg button {
     border: 0; background: transparent; color: var(--white-60); font-size: 0.72rem; font-weight: 600;
     padding: 0.15rem 0.55rem; border-radius: 0.3rem; cursor: pointer;
 }
 .rsSeg button.active { background: rgba(47, 155, 255, 0.18); color: #2f9bff; }
-.rsStatic { font-size: 0.9rem; font-weight: 600; padding-top: 0.2rem; font-variant-numeric: tabular-nums; }
+.rsStatic { font-size: 0.9rem; font-weight: 600; min-height: 31px; display: flex; align-items: center; font-variant-numeric: tabular-nums; }
 </style>
