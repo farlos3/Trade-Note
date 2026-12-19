@@ -11,6 +11,7 @@ import PlanDepositsEditor from '../components/PlanDepositsEditor.vue'
 import PlanCostsEditor from '../components/PlanCostsEditor.vue'
 import FpDate from '../components/FpDate.vue'
 import PlanLotSizing from '../components/PlanLotSizing.vue'
+import RiskSimulator from '../components/RiskSimulator.vue'
 import { activePlan } from '../utils/planStore'
 import {
     numOrNull, buildProjection, tierRateResolver, lotForDollars, floorLot,
@@ -58,6 +59,7 @@ watch(period, (v) => localStorage.setItem('planVsActualPeriod', v))
 const loading = ref(false)
 const error = ref(null)
 const daily = ref(null)
+const tradeStats = ref(null) // per-trade stats for the risk simulator
 
 const isoFromUnix = (u) => dayjs.unix(u).tz(timeZoneTrade.value || 'UTC').format('YYYY-MM-DD')
 
@@ -78,9 +80,11 @@ async function load() {
         if (to) params.to = to
         const res = await axios.get('/api/analysis/behavior', { params, headers: useAuthHeaders() })
         daily.value = res.data.daily || []
+        tradeStats.value = res.data.stats || null
     } catch (e) {
         error.value = e?.response?.data?.error || e.message
         daily.value = null
+        tradeStats.value = null
     } finally {
         loading.value = false
     }
@@ -1169,6 +1173,10 @@ watch([equity, forecast, chartMode, yScale, showBand, showPlanOverlay, paceBasis
                 Sized on your real balance today; projected lot shows how size scales if your forecast plays out.
             </PlanLotSizing>
         </div>
+
+        <!-- ==================== PER-TRADE RISK SIMULATOR ==================== -->
+        <RiskSimulator class="mb-3" :balance="realBalance?.value ?? null" :goal="goalBalance"
+            :stats="tradeStats" :traded-days="(daily || []).filter((d) => d.trades > 0).length" />
 
         <!-- ==================== COLLAPSIBLE PLAN BENCHMARK & FIXED COSTS ==================== -->
         <div class="planCard">

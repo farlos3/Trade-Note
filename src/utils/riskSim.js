@@ -1,0 +1,87 @@
+/**
+ * Per-trade compounding risk math: every trade risks a fixed % of the CURRENT
+ * balance; a win pays that risk times RR, a loss costs it. Pure, zero-dep, so it
+ * runs under plain node (test: node src/utils/riskSim.test.mjs).
+ *
+ * Complements growthForecast.js, which works from whole-day results: this one
+ * answers per-trade questions -- how many losses fit under a daily loss limit,
+ * what RR does to the trade count, how wide the luck spread is.
+ */
+
+/** Expected log-growth per trade. <= 0 means the account does not grow. */
+export function growthPerTrade(winRate, riskPct, rr) {
+    const r = riskPct / 100
+    if (!(r > 0) || r >= 1) return -Infinity
+    return winRate * Math.log(1 + r * rr) + (1 - winRate) * Math.log(1 - r)
+}
+
+/** Trades needed on the expected path; 0 if already there, null if it never gets there. */
+export function tradesToGoal(start, goal, winRate, riskPct, rr) {
+    if (!(start > 0) || !(goal > 0)) return null
+    if (goal <= start) return 0
+    const g = growthPerTrade(winRate, riskPct, rr)
+    return g > 0 ? Math.ceil(Math.log(goal / start) / g) : null
+}
+
+/** Drawdown % after k losses in a row: 1 - (1 - r)^k. */
+export const lossStreakDD = (riskPct, k) => (1 - Math.pow(1 - riskPct / 100, k)) * 100
+
+/** Most losses in a row that stay within the daily limit (0 = one loss already breaks it). */
+export function lossesBeforeLimit(riskPct, limitPct) {
+    if (!(riskPct > 0) || riskPct >= 100) return 0
+    let k = 0
+    while (k < 100 && lossStreakDD(riskPct, k + 1) <= limitPct + 1e-9) k++
+    return k
+}
+
+/**
+ * Random win/loss sequences, one balance point per trading day (end of day).
+ * The daily limit is measured from the day's opening balance: no trade is taken
+ * whose loss would put the day past limitPct. A path stops when it reaches the goal.
+ */
+export function monteCarlo({
+    start, goal, winRate, riskPct, rr, tradesPerDay, dailyLimitPct = null,
+    days = 60, paths = 20, rand = Math.random,
+}) {
+    const r = riskPct / 100
+    const perDay = Math.max(1, Math.round(tradesPerDay))
+    const out = []
+    for (let p = 0; p < paths; p++) {
+        let bal = start
+        let peak = start
+        let maxDD = 0
+        let reachedDay = null
+        const series = [start]
+        for (let d = 1; d <= days; d++) {
+            if (reachedDay != null) { series.push(null); continue }
+            const dayOpen = bal
+            for (let t = 0; t < perDay; t++) {
+                // Skip a trade whose loss would take the day past the limit (matches lossesBeforeLimit).
+                if (dailyLimitPct != null && (dayOpen - bal * (1 - r)) / dayOpen * 100 > dailyLimitPct + 1e-9) break
+                bal = rand() < winRate ? bal * (1 + r * rr) : bal * (1 - r)
+                if (bal > peak) peak = bal
+                maxDD = Math.max(maxDD, (peak - bal) / peak * 100)
+                if (bal >= goal) break
+            }
+            series.push(bal)
+            if (bal >= goal) reachedDay = d
+        }
+        out.push({ id: p, series, final: bal, maxDD, reachedDay })
+    }
+    // Fastest to the goal first, then the highest balance among those that never got there.
+    const ranked = [...out].sort((a, b) => {
+        if (a.reachedDay != null && b.reachedDay != null) return a.reachedDay - b.reachedDay
+        if (a.reachedDay != null) return -1
+        if (b.reachedDay != null) return 1
+        return b.final - a.final
+    })
+    return {
+        paths: out,
+        best: ranked[0],
+        median: ranked[Math.floor(ranked.length / 2)],
+        worst: ranked[ranked.length - 1],
+        successRate: out.filter((x) => x.reachedDay != null).length / out.length,
+        avgDD: out.reduce((s, x) => s + x.maxDD, 0) / out.length,
+        worstDD: Math.max(...out.map((x) => x.maxDD)),
+    }
+}
