@@ -1,5 +1,5 @@
 // Run: node src/utils/riskSim.test.mjs
-import { expectancyR, breakEvenWinRate, kellyPct, growthPerTrade, tradesToGoal, lossStreakDD, lossesBeforeLimit, monteCarlo } from './riskSim.js'
+import { expectancyR, breakEvenWinRate, kellyPct, growthPerTrade, tradesToGoal, lossStreakDD, lossesToDD, streakChance, lossesBeforeLimit, monteCarlo } from './riskSim.js'
 
 let failures = 0
 const check = (name, cond) => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}`); if (!cond) failures++ }
@@ -39,6 +39,12 @@ check('all-win paths reach the goal on day 3 (8 trades)', win.paths.every((x) =>
 check('series ends (null) after the goal', win.paths[0].series[4] === null)
 check('8 wins counted', win.paths[0].wins === 8 && win.paths[0].losses === 0)
 check('success rate 100%, no drawdown', win.successRate === 1 && win.worstDD === 0)
+
+check('15% risk: 5 losses to -50%', lossesToDD(15, 50) === 5)   // 4 = 47.8%, 5 = 55.6%
+check('10% risk: 7 losses to -50%', lossesToDD(10, 50) === 7)   // 0.9^7 = 0.478
+check('1 trade, k=1: chance = q', near(streakChance(1, 0.4, 1), 0.4))
+check('2 trades, k=2: chance = q^2', near(streakChance(2, 0.4, 2), 0.16))
+check('3 trades, k=2: 2q^2 - q^3', near(streakChance(3, 0.4, 2), 2 * 0.16 - 0.064))
 
 if (failures) { console.log(`\n${failures} FAILED`); process.exit(1) }
 console.log('\nALL PASSED')

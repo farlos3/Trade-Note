@@ -4,6 +4,7 @@ import * as echarts from 'echarts'
 import PlanSelector from '../components/PlanSelector.vue'
 import RiskLotCalculator from '../components/RiskLotCalculator.vue'
 import MonteCarloSim from '../components/MonteCarloSim.vue'
+import LossStreakTable from '../components/LossStreakTable.vue'
 import FpDate from '../components/FpDate.vue'
 import { activePlan, addTradeTier, removeTradeTier } from '../utils/planStore'
 import { activeAccount } from '../utils/mt5Accounts'
@@ -22,7 +23,7 @@ const TABS = [
 ]
 const storedTab = localStorage.getItem('tradenote_plan_tab')
 const activeTab = ref(TABS.some((t) => t.id === storedTab) ? storedTab : 'plan')
-watch(activeTab, (v) => localStorage.setItem('tradenote_plan_tab', v))
+watch(activeTab, (v) => { localStorage.setItem('tradenote_plan_tab', v); if (v === 'plan') streakRisk.value = simSaved().riskPct ?? streakRisk.value })
 
 /* ---- Shared plan projection + live History tracker ---- */
 const {
@@ -92,6 +93,11 @@ const targetMode = computed({
     set: (v) => { activePlan.value.tradeTargetMode = v === 'amount' ? 'amount' : 'pct' },
 })
 const tradePct = computed(() => numOrNull(activePlan.value.tradePct))
+// Risk % shared with the Monte Carlo tab (same localStorage entry), so both show one number.
+const SIM_KEY = 'tradenote_risk_sim_v1'
+const simSaved = () => { try { return JSON.parse(localStorage.getItem(SIM_KEY)) || {} } catch { return {} } }
+const streakRisk = ref(simSaved().riskPct ?? 10)
+watch(streakRisk, (v) => { if (v > 0 && v < 100) localStorage.setItem(SIM_KEY, JSON.stringify({ ...simSaved(), riskPct: v })) })
 const tradeAmount = computed(() => numOrNull(activePlan.value.tradeAmount))
 const isAmountMode = computed(() => targetMode.value === 'amount')
 
@@ -927,6 +933,14 @@ watch([projection, tracker, goal, activeTab], async ([p, , , tab]) => {
                     </span>
                 </div>
             </div>
+
+            <LossStreakTable v-if="start > 0 && streakRisk > 0 && streakRisk < 100" class="mt-3" :start="start" :risk-pct="streakRisk" :win-rate="tracker?.winRatePct ?? null">
+                <template #title-extra>
+                    <span class="ms-2 text-muted fw-normal">risk/trade
+                        <input type="number" min="0.1" max="99" step="0.5" v-model.number="streakRisk"
+                            class="form-control form-control-sm d-inline-block" style="width: 5rem" />%</span>
+                </template>
+            </LossStreakTable>
 
             <p class="txt-small text-muted mt-3">
                 <i class="uil uil-exclamation-triangle me-1"></i>Projections are hypothetical: they assume consecutive

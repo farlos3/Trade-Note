@@ -13,6 +13,7 @@ import utc from 'dayjs/plugin/utc.js'; dayjs.extend(utc)
 import timezone from 'dayjs/plugin/timezone.js'; dayjs.extend(timezone)
 import { expectancyR, breakEvenWinRate, kellyPct, tradesToGoal, growthPerTrade, lossStreakDD, lossesBeforeLimit, monteCarlo } from '../utils/riskSim'
 import { fmt, fmtCompact, numOrNull } from '../utils/planMath'
+import LossStreakTable from './LossStreakTable.vue'
 import { activePlan } from '../utils/planStore'
 import { activeAccount, useScopedMt5Balance } from '../utils/mt5Accounts'
 import { timeZoneTrade } from '../stores/globals'
@@ -369,6 +370,8 @@ onBeforeUnmount(() => { window.removeEventListener('resize', onResize); if (char
                 Positive expectancy, but at {{ p.riskPct }}% risk the account shrinks: losses compound harder than wins
                 (roughly over 2× Kelly). Below about {{ fmt(edge.kelly * 2, 1) }}% risk it grows; {{ fmt(edge.kelly / 2, 1) }}–{{ fmt(edge.kelly, 1) }}% is the usual range.
             </div>
+
+            <LossStreakTable class="mt-3" :start="start" :risk-pct="p.riskPct" :win-rate="p.winRate" :trades="expTrades" />
 
             <div class="rsSub mt-3">
                 <div class="rsSubTitle">RR vs trades to goal <span class="text-muted">(win rate {{ p.winRate }}%, risk {{ p.riskPct }}%)</span></div>

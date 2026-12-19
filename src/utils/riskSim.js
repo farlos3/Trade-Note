@@ -39,6 +39,25 @@ export function tradesToGoal(start, goal, winRate, riskPct, rr) {
 /** Drawdown % after k losses in a row: 1 - (1 - r)^k. */
 export const lossStreakDD = (riskPct, k) => (1 - Math.pow(1 - riskPct / 100, k)) * 100
 
+/** Losses in a row until the balance is down ddPct% (compounded risk never reaches 0). */
+export const lossesToDD = (riskPct, ddPct) => (riskPct > 0 && riskPct < 100 ? Math.ceil(Math.log(1 - ddPct / 100) / Math.log(1 - riskPct / 100) - 1e-9) : null)
+
+/** Chance of at least one run of k+ losses somewhere in n trades, each a loss with probability q. */
+export function streakChance(n, q, k) {
+    if (k <= 0) return 1
+    // dp[j] = P(no k-run yet and the current run of losses is j)
+    let dp = new Array(k).fill(0); dp[0] = 1
+    for (let t = 0; t < n; t++) {
+        const nx = new Array(k).fill(0)
+        for (let j = 0; j < k; j++) {
+            nx[0] += dp[j] * (1 - q)
+            if (j + 1 < k) nx[j + 1] += dp[j] * q
+        }
+        dp = nx
+    }
+    return 1 - dp.reduce((a, b) => a + b, 0)
+}
+
 /** Most losses in a row that stay within the daily limit (0 = one loss already breaks it). */
 export function lossesBeforeLimit(riskPct, limitPct) {
     if (!(riskPct > 0) || riskPct >= 100) return 0
