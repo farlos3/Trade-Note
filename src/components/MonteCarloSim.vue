@@ -71,22 +71,19 @@ const mine = computed(() => {
 const p = reactive({
     riskPct: saved.riskPct ?? 10,
     dailyLimitPct: saved.dailyLimitPct ?? 30,
-    winRate: null,
-    rr: null,
-    tradesPerDay: null,
-    goal: null,
+    // null = not set yet: filled from the trader's stats / plan goal below
+    winRate: saved.winRate ?? null,
+    rr: saved.rr ?? null,
+    tradesPerDay: saved.tradesPerDay ?? null,
+    goal: saved.goal ?? null,
     enforceLimit: saved.enforceLimit ?? true,
     startMode: ['plan', 'current', 'custom'].includes(saved.startMode) ? saved.startMode : 'plan',
     customStart: saved.customStart ?? null,
 })
-watch(() => [p.riskPct, p.dailyLimitPct, p.enforceLimit, p.startMode, p.customStart], () => {
-    try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify({
-            riskPct: p.riskPct, dailyLimitPct: p.dailyLimitPct, enforceLimit: p.enforceLimit,
-            startMode: p.startMode, customStart: p.customStart,
-        }))
-    } catch { /* private mode */ }
-})
+// Every input is kept, so leaving the page does not reset it.
+watch(p, () => {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...p })) } catch { /* private mode */ }
+}, { deep: true })
 
 function useMyStats() {
     p.winRate = mine.value?.winRate ?? 60
