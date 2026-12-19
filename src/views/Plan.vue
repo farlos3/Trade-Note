@@ -3,6 +3,7 @@ import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import * as echarts from 'echarts'
 import PlanSelector from '../components/PlanSelector.vue'
 import RiskLotCalculator from '../components/RiskLotCalculator.vue'
+import RiskSimulator from '../components/RiskSimulator.vue'
 import FpDate from '../components/FpDate.vue'
 import { activePlan, addTradeTier, removeTradeTier } from '../utils/planStore'
 import { activeAccount } from '../utils/mt5Accounts'
@@ -17,6 +18,7 @@ import {
 const TABS = [
     { id: 'plan', label: 'Per-Trade Plan', icon: 'uil-chart-line' },
     { id: 'lotCalc', label: 'Risk & Lot Size', icon: 'uil-balance-scale' },
+    { id: 'riskSim', label: 'Risk Simulator', icon: 'uil-chart-growth' },
 ]
 const storedTab = localStorage.getItem('tradenote_plan_tab')
 const activeTab = ref(TABS.some((t) => t.id === storedTab) ? storedTab : 'plan')
@@ -933,7 +935,10 @@ watch([projection, tracker, goal, activeTab], async ([p, , , tab]) => {
         </template>
 
         <!-- ==================== TAB 2: RISK & LOT SIZE CALCULATOR ==================== -->
-        <RiskLotCalculator v-else />
+        <RiskLotCalculator v-else-if="activeTab === 'lotCalc'" />
+
+        <!-- ==================== TAB 3: PER-TRADE RISK SIMULATOR ==================== -->
+        <RiskSimulator v-else />
     </div>
 </template>
 

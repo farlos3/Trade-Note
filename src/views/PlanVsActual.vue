@@ -11,7 +11,6 @@ import PlanDepositsEditor from '../components/PlanDepositsEditor.vue'
 import PlanCostsEditor from '../components/PlanCostsEditor.vue'
 import FpDate from '../components/FpDate.vue'
 import PlanLotSizing from '../components/PlanLotSizing.vue'
-import RiskSimulator from '../components/RiskSimulator.vue'
 import { activePlan } from '../utils/planStore'
 import {
     numOrNull, buildProjection, tierRateResolver, lotForDollars, floorLot,
@@ -51,20 +50,23 @@ const PERIODS = [
     { id: '30d', label: '30D' },
     { id: '90d', label: '90D' },
     { id: 'all', label: 'All' },
+    { id: 'from', label: 'From…' },   // trader-picked first day
 ]
 const period = ref(localStorage.getItem('planVsActualPeriod') || '30d')
 if (!PERIODS.some((p) => p.id === period.value)) period.value = '30d'
 watch(period, (v) => localStorage.setItem('planVsActualPeriod', v))
+const fromDate = ref(localStorage.getItem('planVsActualFromDate') || dayjs().subtract(30, 'day').format('YYYY-MM-DD'))
+watch(fromDate, (v) => { if (v) localStorage.setItem('planVsActualFromDate', v) })
 
 const loading = ref(false)
 const error = ref(null)
 const daily = ref(null)
-const tradeStats = ref(null) // per-trade stats for the risk simulator
 
 const isoFromUnix = (u) => dayjs.unix(u).tz(timeZoneTrade.value || 'UTC').format('YYYY-MM-DD')
 
 function rangeFor(p) {
     if (p === 'all') return { from: null, to: null }
+    if (p === 'from') return { from: fromDate.value || null, to: dayjs().add(1, 'day').format('YYYY-MM-DD') }
     const d = p === '7d' ? 7 : p === '90d' ? 90 : 30
     return { from: dayjs().subtract(d, 'day').format('YYYY-MM-DD'), to: dayjs().add(1, 'day').format('YYYY-MM-DD') }
 }
@@ -80,11 +82,9 @@ async function load() {
         if (to) params.to = to
         const res = await axios.get('/api/analysis/behavior', { params, headers: useAuthHeaders() })
         daily.value = res.data.daily || []
-        tradeStats.value = res.data.stats || null
     } catch (e) {
         error.value = e?.response?.data?.error || e.message
         daily.value = null
-        tradeStats.value = null
     } finally {
         loading.value = false
     }
@@ -92,6 +92,7 @@ async function load() {
 
 onMounted(load)
 watch(period, load)
+watch(fromDate, () => { if (period.value === 'from') load() })
 watch(activeAccount, load)
 
 let unsubscribeJournal = null
@@ -839,6 +840,9 @@ watch([equity, forecast, chartMode, yScale, showBand, showPlanOverlay, paceBasis
                             v-bind:class="['btn', 'btn-sm', period === p.id ? 'btn-primary' : 'btn-outline-secondary']"
                             v-on:click="period = p.id">{{ p.label }}</button>
                     </div>
+                    <div v-if="period === 'from'" class="fromPick" title="First trading day the forecast learns from">
+                        <FpDate mode="date" v-model="fromDate" />
+                    </div>
                     <button type="button" class="btn btn-outline-secondary btn-sm" v-on:click="load" :disabled="loading"
                         title="Reload journal results">
                         <span v-if="loading" class="spinner-border spinner-border-sm me-1" role="status"></span>
@@ -1174,10 +1178,6 @@ watch([equity, forecast, chartMode, yScale, showBand, showPlanOverlay, paceBasis
             </PlanLotSizing>
         </div>
 
-        <!-- ==================== PER-TRADE RISK SIMULATOR ==================== -->
-        <RiskSimulator class="mb-3" :balance="realBalance?.value ?? null" :goal="goalBalance"
-            :stats="tradeStats" :traded-days="(daily || []).filter((d) => d.trades > 0).length" />
-
         <!-- ==================== COLLAPSIBLE PLAN BENCHMARK & FIXED COSTS ==================== -->
         <div class="planCard">
             <div class="planCardHead configToggleHead" v-on:click="showPlanConfig = !showPlanConfig">
@@ -1246,6 +1246,8 @@ watch([equity, forecast, chartMode, yScale, showBand, showPlanOverlay, paceBasis
 </template>
 
 <style scoped>
+.fromPick { width: 9.5rem; }
+
 .planScopeNote {
     color: var(--white-60);
     background: rgba(47, 155, 255, 0.08);

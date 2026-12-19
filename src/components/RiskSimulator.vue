@@ -1,33 +1,61 @@
 <script setup>
 /**
- * Per-trade risk simulator for the Growth Forecast page: daily loss limit,
+ * Per-trade risk simulator (Trading Plan -> Risk Simulator tab): daily loss limit,
  * what RR does to the trade count, and a 200-path Monte Carlo. Defaults come from
  * the trader's own stats (win rate, avg win / avg loss, trades per day); every
  * figure can be overridden to ask "what if". Math lives in utils/riskSim.js.
  */
 import { ref, reactive, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import * as echarts from 'echarts'
+import axios from 'axios'
+import dayjs from 'dayjs'
+import utc from 'dayjs/plugin/utc.js'; dayjs.extend(utc)
+import timezone from 'dayjs/plugin/timezone.js'; dayjs.extend(timezone)
 import { tradesToGoal, growthPerTrade, lossStreakDD, lossesBeforeLimit, monteCarlo } from '../utils/riskSim'
-import { fmt, fmtCompact } from '../utils/planMath'
+import { fmt, fmtCompact, numOrNull } from '../utils/planMath'
+import { activePlan } from '../utils/planStore'
+import { activeAccount, useScopedMt5Balance } from '../utils/mt5Accounts'
+import { timeZoneTrade } from '../stores/globals'
+import { useAuthHeaders } from '../utils/apiAuth'
+import { clampFromDate } from '../utils/statsProfile'
 
-const props = defineProps({
-    balance: { type: Number, default: null },   // real balance now
-    goal: { type: Number, default: null },      // plan goal balance
-    stats: { type: Object, default: null },     // /api/analysis/behavior stats
-    tradedDays: { type: Number, default: 0 },   // days with at least one trade in the same period
+/* ---- The trader's own numbers: last STATS_DAYS of trades on the active account ---- */
+const STATS_DAYS = 90
+const stats = ref(null)
+const tradedDays = ref(0)
+async function loadStats() {
+    try {
+        const tz = timeZoneTrade.value || 'UTC'
+        const from = clampFromDate(dayjs().subtract(STATS_DAYS, 'day').format('YYYY-MM-DD'),
+            (u) => dayjs.unix(u).tz(tz).format('YYYY-MM-DD'))
+        const params = { tz, account: activeAccount.value, from, to: dayjs().add(1, 'day').format('YYYY-MM-DD') }
+        const res = await axios.get('/api/analysis/behavior', { params, headers: useAuthHeaders() })
+        stats.value = res.data.stats || null
+        tradedDays.value = (res.data.daily || []).filter((d) => d.trades > 0).length
+    } catch {
+        stats.value = null   // the simulator still works on typed-in figures
+    }
+}
+onMounted(loadStats)
+watch(activeAccount, loadStats)
+
+const currentBalance = computed(() => {
+    const mt5 = useScopedMt5Balance()
+    return mt5 > 0 ? mt5 : numOrNull(activePlan.value.startBalance)
 })
+const planGoal = computed(() => numOrNull(activePlan.value.goalBalance))
 
 const STORAGE_KEY = 'tradenote_risk_sim_v1'
 const saved = (() => { try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || {} } catch { return {} } })()
 
 // What the trader's own history says; null when there is not enough of it.
 const mine = computed(() => {
-    const s = props.stats
+    const s = stats.value
     if (!s || !(s.trades > 0)) return null
     return {
         winRate: s.winRate != null ? Math.round(s.winRate * 1000) / 10 : null,
         rr: s.avgWin > 0 && s.avgLoss > 0 ? Math.round((s.avgWin / s.avgLoss) * 100) / 100 : null,
-        tradesPerDay: props.tradedDays > 0 ? Math.max(1, Math.round(s.trades / props.tradedDays)) : null,
+        tradesPerDay: tradedDays.value > 0 ? Math.max(1, Math.round(s.trades / tradedDays.value)) : null,
         trades: s.trades,
     }
 })
@@ -40,9 +68,16 @@ const p = reactive({
     tradesPerDay: null,
     goal: null,
     enforceLimit: saved.enforceLimit ?? true,
+    startMode: saved.startMode === 'custom' ? 'custom' : 'current',   // 'current' | 'custom'
+    customStart: saved.customStart ?? null,
 })
-watch(() => [p.riskPct, p.dailyLimitPct, p.enforceLimit], () => {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ riskPct: p.riskPct, dailyLimitPct: p.dailyLimitPct, enforceLimit: p.enforceLimit })) } catch { /* private mode */ }
+watch(() => [p.riskPct, p.dailyLimitPct, p.enforceLimit, p.startMode, p.customStart], () => {
+    try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({
+            riskPct: p.riskPct, dailyLimitPct: p.dailyLimitPct, enforceLimit: p.enforceLimit,
+            startMode: p.startMode, customStart: p.customStart,
+        }))
+    } catch { /* private mode */ }
 })
 
 function useMyStats() {
@@ -50,14 +85,18 @@ function useMyStats() {
     p.rr = mine.value?.rr ?? 1
     p.tradesPerDay = mine.value?.tradesPerDay ?? 3
 }
-function fillGoal() {
-    p.goal = props.goal > 0 ? props.goal : props.balance > 0 ? Math.round(props.balance * 2) : 1000
+function pickCustom() {
+    p.startMode = 'custom'
+    if (p.customStart == null) p.customStart = currentBalance.value
 }
+
 // Fill from the data once it arrives; after that the inputs are the trader's.
 watch(mine, (m) => { if (p.winRate == null && m) useMyStats() }, { immediate: true })
-watch(() => [props.goal, props.balance], () => { if (p.goal == null && props.balance > 0) fillGoal() }, { immediate: true })
 
-const start = computed(() => props.balance)
+const start = computed(() => (p.startMode === 'custom' ? numOrNull(p.customStart) : currentBalance.value))
+watch([planGoal, start], () => {
+    if (p.goal == null && start.value > 0) p.goal = planGoal.value > 0 ? planGoal.value : Math.round(start.value * 2)
+}, { immediate: true })
 const ready = computed(() => start.value > 0 && p.goal > 0 && p.winRate != null && p.rr > 0 && p.riskPct > 0 && p.riskPct < 100)
 const wr = computed(() => p.winRate / 100)
 
@@ -156,12 +195,21 @@ onBeforeUnmount(() => { window.removeEventListener('resize', onResize); if (char
         <div class="rsHead">
             <span class="rsTitle">Risk Simulator (per trade)</span>
             <span class="txt-small text-muted">
-                <template v-if="mine">Defaults from your last {{ mine.trades }} trades</template>
+                <template v-if="mine">Defaults from your {{ mine.trades }} trades in the last {{ STATS_DAYS }} days</template>
                 <template v-else>No trades in this period — enter your own figures</template>
             </span>
         </div>
 
         <div class="rsInputs mt-3">
+            <div>
+                <label class="rsLabel">Start balance</label>
+                <div class="rsSeg mb-1" role="group" aria-label="Start balance">
+                    <button type="button" :class="{ active: p.startMode === 'current' }" v-on:click="p.startMode = 'current'">Current</button>
+                    <button type="button" :class="{ active: p.startMode === 'custom' }" v-on:click="pickCustom">Custom</button>
+                </div>
+                <input v-if="p.startMode === 'custom'" type="number" min="1" step="10" class="form-control form-control-sm" v-model.number="p.customStart" />
+                <div v-else class="rsStatic">{{ currentBalance > 0 ? fmt(currentBalance) : '—' }}</div>
+            </div>
             <div>
                 <label class="rsLabel">Risk % / trade</label>
                 <input type="number" min="0.1" max="99" step="0.5" class="form-control form-control-sm" v-model.number="p.riskPct" />
@@ -187,9 +235,8 @@ onBeforeUnmount(() => { window.removeEventListener('resize', onResize); if (char
                 <input type="number" min="1" step="10" class="form-control form-control-sm" v-model.number="p.goal" />
             </div>
         </div>
-        <div class="txt-small text-muted mt-2">
-            Start: <strong>{{ start > 0 ? fmt(start) : '—' }}</strong> (balance now)
-            <button v-if="mine" type="button" class="rsLink" v-on:click="useMyStats">Reset to my stats</button>
+        <div class="txt-small text-muted mt-2" v-if="mine">
+            <button type="button" class="rsLink" v-on:click="useMyStats">Reset win rate, RR and trades/day to my stats</button>
         </div>
 
         <template v-if="ready">
@@ -331,5 +378,12 @@ onBeforeUnmount(() => { window.removeEventListener('resize', onResize); if (char
     border-radius: 0.3rem;
     cursor: pointer;
 }
-.rsLink { background: transparent; padding: 0 0.4rem; text-decoration: underline; }
+.rsLink { background: transparent; padding: 0; text-decoration: underline; }
+.rsSeg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 0.4rem; background: rgba(255, 255, 255, 0.04); }
+.rsSeg button {
+    border: 0; background: transparent; color: var(--white-60); font-size: 0.72rem; font-weight: 600;
+    padding: 0.15rem 0.55rem; border-radius: 0.3rem; cursor: pointer;
+}
+.rsSeg button.active { background: rgba(47, 155, 255, 0.18); color: #2f9bff; }
+.rsStatic { font-size: 0.9rem; font-weight: 600; padding-top: 0.2rem; font-variant-numeric: tabular-nums; }
 </style>
