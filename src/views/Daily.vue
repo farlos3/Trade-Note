@@ -4,7 +4,6 @@ import Filters from '../components/Filters.vue'
 import SpinnerLoadingPage from '../components/SpinnerLoadingPage.vue';
 import Calendar from '../components/Calendar.vue';
 import Screenshot from '../components/Screenshot.vue'
-import DayChat from '../components/DayChat.vue'
 
 import { spinnerLoadingPage, calendarData, filteredTrades, screenshots, diaries, modalDailyTradeOpen, amountCase, markerAreaOpen, screenshot, tradeScreenshotChanged, excursion, tradeExcursionChanged, spinnerSetups, spinnerSetupsText, tradeExcursionId, tradeExcursionDateUnix, hasData, tradeId, excursions, saveButton, itemTradeIndex, tradeIndex, tradeIndexPrevious, spinnerLoadMore, endOfList, selectedGrossNet, availableTags, tradeTagsChanged, tagInput, tags, tradeTags, showTagsList, selectedTagIndex, tradeTagsId, tradeTagsDateUnix, newTradeTags, notes, tradeNote, tradeNoteChanged, tradeReason, tradeReasonChanged, tradeNoteDateUnix, tradeNoteId, availableTagsArray, timeZoneTrade, screenshotsInfos, idCurrentType, idCurrentNumber, tabGettingScreenshots, currentUser, apis, satisfactionTradeArray, satisfactionArray } from '../stores/globals';
 
@@ -152,6 +151,7 @@ dayjs.extend(localizedFormat)
 import customParseFormat from 'dayjs/plugin/customParseFormat.js'
 dayjs.extend(customParseFormat)
 import axios from 'axios'
+import { useAuthHeaders } from '../utils/apiAuth'
 import { useCreateOHLCV } from '../utils/addTrades';
 
 
@@ -244,6 +244,14 @@ const apiSource = ref(null)
    answers sit next to the trade they describe, rather than only in Diary's Entry
    reviews tab where they have to be matched up by hand. */
 const entryReviews = ref({})
+// Message count per day that has a Journal chat, so the card's AI Coach pill can show it.
+const dayChatCounts = ref({})
+async function loadDayChatCounts() {
+    try {
+        const { data } = await axios.get('/api/daychat/list', { headers: useAuthHeaders() })
+        dayChatCounts.value = Object.fromEntries((data.chats || []).map((c) => [c.dateUnix, c.count]))
+    } catch { /* the pill still works without counts */ }
+}
 const reviewFor = (trade) => (trade && trade.positionId) ? entryReviews.value[String(trade.positionId)] : null
 
 /* Every review belonging to the orders of one day card, in the order they were
@@ -287,6 +295,7 @@ onMounted(async () => {
     await Promise.all([
         useMountDaily(),
         loadEntryReviews(),
+        loadDayChatCounts(),
     ])
     await useGetDayFiles()
     await useInitTooltip()
@@ -1126,8 +1135,13 @@ function getOHLC(date, symbol, type) {
                                                     class="d-none"
                                                     @change="onDayFileChange($event, itemTrade.dateUnix)" />
                                             </label>
+                                            <!-- Journal chat for this day (full page), right end of the row. -->
+                                            <a :href="`/journal-chat?day=${itemTrade.dateUnix}`"
+                                                :class="['ms-auto', 'dayChatPill', { has: dayChatCounts[itemTrade.dateUnix] }]"
+                                                title="AI Trade Talk: post your charts, the AI coach reads them and asks back"><i
+                                                    class="uil uil-comments-alt" style="margin-right: 0.2rem"></i>AI Trade Talk<span v-if="dayChatCounts[itemTrade.dateUnix]"
+                                                    class="dayChatCount">{{ dayChatCounts[itemTrade.dateUnix] }}</span></a>
                                         </div>
-                                        <DayChat :date-unix="itemTrade.dateUnix" class="mt-1" />
                                         <div>
                                             <span
                                                 v-for="tags in tags.filter(obj => obj.tradeId == itemTrade.dateUnix.toString())">
@@ -2003,6 +2017,15 @@ function getOHLC(date, symbol, type) {
 </template>
 
 <style scoped>
+.dayChatPill {
+    display: inline-flex; align-items: center; vertical-align: middle; gap: 0.1rem;
+    font-size: 0.7rem; font-weight: 600; line-height: 1; padding: 0.18rem 0.45rem; border-radius: 999px;
+    color: #2f9bff; background: rgba(47, 155, 255, 0.12); border: 1px solid rgba(47, 155, 255, 0.35); text-decoration: none;
+}
+.dayChatPill:hover { background: rgba(47, 155, 255, 0.22); color: #2f9bff; }
+.dayChatPill.has { background: #2f9bff; color: #fff; border-color: #2f9bff; }
+.dayChatCount { margin-left: 0.3rem; padding: 0.05rem 0.3rem; border-radius: 999px; background: rgba(255, 255, 255, 0.25); font-size: 0.65rem; }
+
 /* Entry reviews inside the day's Diary tab. */
 .dayReviews {
     margin-top: 1rem;
@@ -2106,6 +2129,7 @@ function getOHLC(date, symbol, type) {
 
 .dayFilesLine {
     margin-top: 0.35rem;
+    display: flex; flex-wrap: wrap; align-items: center; row-gap: 0.3rem;
 }
 
 /* Day note bell: faint/outline-weight when empty, bold + amber when a note is

@@ -63,6 +63,8 @@ services:
       # token, separate from a Claude subscription). Leave unset to keep it off.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      DAYCHAT_MODELS: ${DAYCHAT_MODELS:-}
       AI_PROVIDER: ${AI_PROVIDER:-}
       # AI_PROVIDER=claude-cli: use your Claude SUBSCRIPTION through the host-side
       # bridge (scripts/claude-bridge.mjs), started by ./tradenote.sh start.

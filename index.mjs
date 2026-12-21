@@ -340,6 +340,8 @@ const setupApiRoutes = (app) => {
      */
     const anthropic = process.env.ANTHROPIC_API_KEY ? new Anthropic() : null
     const geminiKey = process.env.GEMINI_API_KEY || null
+    // Groq (OpenAI-compatible REST). Also used by the History day chat below.
+    const groqKey = process.env.GROQ_API_KEY || null
 
     /* "claude-cli": use the user's Claude SUBSCRIPTION through scripts/claude-bridge.mjs,
      * a small process on the host that runs the official `claude` CLI. It has to be
@@ -355,8 +357,10 @@ const setupApiRoutes = (app) => {
         if (want === 'claude-cli') return bridgeSecret ? 'claude-cli' : null
         if (want === 'anthropic') return anthropic ? 'anthropic' : null
         if (want === 'gemini') return geminiKey ? 'gemini' : null
+        if (want === 'groq') return groqKey ? 'groq' : null
         if (anthropic) return 'anthropic'
         if (geminiKey) return 'gemini'
+        if (groqKey) return 'groq'
         return null
     })()
 
@@ -369,12 +373,14 @@ const setupApiRoutes = (app) => {
     const ANALYSIS_MODEL = process.env.ANALYSIS_MODEL
         // flash, not flash-lite: lite restated the numbers back instead of explaining them.
         || (AI_PROVIDER === 'gemini' ? 'gemini-flash-latest'
+            // gpt-oss-120b: the strongest text model on Groq; this needs no image input.
+            : AI_PROVIDER === 'groq' ? 'openai/gpt-oss-120b'
             : AI_PROVIDER === 'claude-cli' ? ''
             : 'claude-opus-5')
 
     // Gemini only: models tried in order when one is overloaded. ANALYSIS_FALLBACK_MODELS
     // (comma-separated) replaces the default fallback.
-    const GEMINI_MODELS = [...new Set([ANALYSIS_MODEL, ...(process.env.ANALYSIS_FALLBACK_MODELS || 'gemini-flash-lite-latest')
+    const GEMINI_MODELS = [...new Set([ANALYSIS_MODEL, ...(process.env.ANALYSIS_FALLBACK_MODELS || (AI_PROVIDER === 'groq' ? 'qwen/qwen3.8-27b' : 'gemini-flash-lite-latest'))
         .split(',').map((m) => m.trim()).filter(Boolean)])]
 
     if (AI_PROVIDER) {
@@ -429,6 +435,28 @@ const setupApiRoutes = (app) => {
         // "This model is currently experiencing high demand" is a 503 (429 when rate
         // limited) on that one model; the next model in GEMINI_MODELS usually still
         // answers, so try them in order instead of failing the analysis outright.
+        if (AI_PROVIDER === 'groq') {
+            let lastErr
+            for (const model of GEMINI_MODELS) {   // same ordered list: ANALYSIS_MODEL then fallbacks
+                try {
+                    const { data } = await axios.post('https://api.groq.com/openai/v1/chat/completions', {
+                        model,
+                        messages: [{ role: 'system', content: system }, { role: 'user', content: userText }],
+                        max_tokens: 8192, temperature: 0.4, reasoning_format: 'hidden',
+                    }, { headers: { Authorization: `Bearer ${groqKey}`, 'Content-Type': 'application/json' }, timeout: 120000 })
+                    const choice = (data.choices || [])[0]
+                    if (choice && choice.finish_reason === 'content_filter') return { summary: null, refused: true, model }
+                    return { summary: stripThinking(choice && choice.message && choice.message.content), model }
+                } catch (e) {
+                    const status = e?.response?.status
+                    if (![429, 503, 404].includes(status)) throw e
+                    console.warn(` -> Groq ${model} unavailable (${status}); trying the next model`)
+                    lastErr = e
+                }
+            }
+            throw lastErr
+        }
+
         let lastErr
         for (const model of GEMINI_MODELS) {
             try {
@@ -656,7 +684,7 @@ const setupApiRoutes = (app) => {
                 const want = (process.env.AI_PROVIDER || '').toLowerCase()
                 const reason = want
                     ? `AI_PROVIDER=${want} but its ${want === 'claude-cli' ? 'CLAUDE_BRIDGE_SECRET' : 'key'} is not set on the server`
-                    : 'No AI provider on the server — set ANTHROPIC_API_KEY or GEMINI_API_KEY, or AI_PROVIDER=claude-cli with CLAUDE_BRIDGE_SECRET'
+                    : 'No AI provider on the server — set ANTHROPIC_API_KEY, GEMINI_API_KEY or GROQ_API_KEY, or AI_PROVIDER=claude-cli with CLAUDE_BRIDGE_SECRET'
                 return res.status(200).json({ disabled: true, reason })
             }
             const tz = req.query.tz || process.env.TRADENOTE_TZ || 'UTC'
@@ -748,7 +776,7 @@ const setupApiRoutes = (app) => {
                 const want = (process.env.AI_PROVIDER || '').toLowerCase()
                 const reason = want
                     ? `AI_PROVIDER=${want} but its key is not set on the server`
-                    : 'No AI key on the server — set ANTHROPIC_API_KEY or GEMINI_API_KEY'
+                    : 'No AI key on the server — set ANTHROPIC_API_KEY, GEMINI_API_KEY or GROQ_API_KEY'
                 return res.status(200).json({ disabled: true, reason })
             }
             const weekStart = Number(req.body.weekStart)
@@ -852,7 +880,6 @@ const setupApiRoutes = (app) => {
      * bridge is text-only and unreachable from Render): Groq when GROQ_API_KEY is
      * set, else Gemini. A failed model call keeps the trader's message and returns aiError.
      **********************************************/
-    const groqKey = process.env.GROQ_API_KEY || null
     // Gemini Flash reads charts better than Groq's 27B vision models, so it goes first;
     // Groq is the fallback (and the only one when there is no Gemini key).
     // DAYCHAT_MODELS overrides the list: "gemini:<model>" or "groq:<model>", tried in order.
@@ -912,6 +939,31 @@ const setupApiRoutes = (app) => {
             return { mimeType: r.headers['content-type'] || 'image/png', data: Buffer.from(r.data).toString('base64') }
         } catch { return null }
     }
+
+    // Chat history list for the Journal chat page: one row per day that has messages.
+    app.get('/api/daychat/list', requireAuth, async (req, res) => {
+        try {
+            const q = new ParseNode.Query(ParseNode.Object.extend('dayChats'))
+            q.equalTo('user', { __type: 'Pointer', className: '_User', objectId: req.tradenoteUserId })
+            q.descending('dateUnix')
+            q.limit(1000)
+            const rows = await q.find({ useMasterKey: true })
+            res.json({
+                chats: rows.map((c) => {
+                    const msgs = c.get('messages') || []
+                    const last = msgs[msgs.length - 1] || {}
+                    const firstUser = msgs.find((m) => m.role === 'user' && m.text) || {}
+                    return {
+                        dateUnix: c.get('dateUnix'), count: msgs.length, lastAt: last.at || null,
+                        title: (firstUser.text || (msgs.some((m) => (m.images || []).length) ? 'Chart' : '')).slice(0, 80),
+                        hasSummary: msgs.some((m) => m.kind === 'summary'),
+                    }
+                }).filter((c) => c.count > 0),
+            })
+        } catch (e) {
+            res.status(500).send({ error: e.message })
+        }
+    })
 
     app.get('/api/daychat', requireAuth, async (req, res) => {
         const dateUnix = Number(req.query.dateUnix)

@@ -1,18 +1,19 @@
 <script setup>
 // One trading day's journal as a chat: the trader posts chart screenshots and their
 // reasoning, an AI coach answers (and asks back), and "Summarize day" closes it out.
-// Stored server-side per day (`dayChats`, see /api/daychat in index.mjs).
-import { ref, computed, nextTick } from 'vue'
+// Stored server-side per day (`dayChats`, see /api/daychat in index.mjs). Fills its
+// parent's height: the Journal chat page gives it the whole content area.
+import { ref, watch, nextTick } from 'vue'
 import axios from 'axios'
 import { useAuthHeaders } from '../utils/apiAuth'
 import { activeAccount } from '../utils/mt5Accounts'
 import { timeZoneTrade } from '../stores/globals'
 
 const props = defineProps({ dateUnix: { type: Number, required: true } })
+const emit = defineEmits(['changed'])
 
 const MAX_IMAGES = 4
-const open = ref(false)
-const loaded = ref(false)
+const loading = ref(false)
 const messages = ref([])
 const draft = ref('')
 const pending = ref([])        // data URLs waiting to be sent
@@ -20,24 +21,27 @@ const busy = ref(false)
 const error = ref('')
 const listEl = ref(null)
 const fileEl = ref(null)
-const count = computed(() => messages.value.length)
+const inputEl = ref(null)
 
 const scrollDown = () => nextTick(() => { if (listEl.value) listEl.value.scrollTop = listEl.value.scrollHeight })
 
-async function toggle() {
-    open.value = !open.value
-    if (open.value && !loaded.value) {
-        try {
-            const { data } = await axios.get('/api/daychat', { params: { dateUnix: props.dateUnix }, headers: useAuthHeaders() })
-            messages.value = data.messages || []
-            if (data.aiEnabled === false) error.value = 'AI is off: set GEMINI_API_KEY on the server. Messages are still saved.'
-            loaded.value = true
-            scrollDown()
-        } catch (e) {
-            error.value = e?.response?.data?.error || e.message
-        }
+async function load() {
+    loading.value = true
+    error.value = ''
+    messages.value = []
+    try {
+        const { data } = await axios.get('/api/daychat', { params: { dateUnix: props.dateUnix }, headers: useAuthHeaders() })
+        messages.value = data.messages || []
+        if (data.aiEnabled === false) error.value = 'AI is off: set GROQ_API_KEY or GEMINI_API_KEY on the server. Messages are still saved.'
+        scrollDown()
+    } catch (e) {
+        error.value = e?.response?.data?.error || e.message
+    } finally {
+        loading.value = false
+        nextTick(() => inputEl.value && inputEl.value.focus())
     }
 }
+watch(() => props.dateUnix, () => { draft.value = ''; pending.value = []; load() }, { immediate: true })
 
 // Screenshots are shrunk before upload: a 4K chart is ~5 MB and the model needs far less.
 function shrink(file, maxSide = 1600) {
@@ -82,12 +86,13 @@ async function post(action) {
         messages.value = [...messages.value, { role: 'user', text: draft.value, images: pending.value.map((url) => ({ url })), at: new Date().toISOString(), sending: true }]
         draft.value = ''
         pending.value = []
-        scrollDown()
     }
+    scrollDown()
     try {
         const { data } = await axios.post('/api/daychat', body, { headers: useAuthHeaders() })
         messages.value = data.messages || []
         if (data.aiError) error.value = data.aiError
+        emit('changed')
     } catch (e) {
         error.value = e?.response?.data?.error || e.message
         messages.value = messages.value.filter((m) => !m.sending)
@@ -97,21 +102,27 @@ async function post(action) {
         scrollDown()
     }
 }
+// One line that grows with the text (up to the CSS max-height), like a chat app.
+function grow() {
+    const el = inputEl.value
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = el.scrollHeight + 'px'
+}
+watch(draft, () => nextTick(grow))
 const onKey = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); post('send') } }
 const timeOf = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '')
 </script>
 
 <template>
-    <div class="dcWrap">
-        <span class="pointerClass txt-small" v-on:click="toggle">
-            <i class="uil uil-comment-alt-image me-1"></i>Journal chat<span v-if="loaded && count"> ({{ count }})</span>
-            <i :class="['uil ms-1', open ? 'uil-angle-up' : 'uil-angle-down']"></i>
-        </span>
-
-        <div v-if="open" class="dcBox mt-2" @dragover.prevent @drop.prevent="onDrop">
-            <div ref="listEl" class="dcList">
-                <div v-if="loaded && !messages.length" class="text-muted txt-small dcEmpty">
-                    Post a chart and say why you took (or skipped) the trade. The coach answers and asks back.
+    <div class="dcBox" @dragover.prevent @drop.prevent="onDrop">
+        <div ref="listEl" class="dcList">
+            <div class="dcInner">
+                <div v-if="loading" class="text-muted dcEmpty">Loading…</div>
+                <div v-else-if="!messages.length" class="dcEmpty">
+                    <div class="dcEmptyTitle">How did this day go?</div>
+                    <div class="text-muted">Post a chart (attach, paste or drop it) and say why you took or skipped the trade.
+                        The coach reads it against this day's trades and asks back.</div>
                 </div>
                 <div v-for="(m, i) in messages" :key="i" :class="['dcMsg', m.role === 'ai' ? 'ai' : 'me', { summary: m.kind === 'summary', sending: m.sending }]">
                     <div v-if="m.kind === 'summary'" class="dcTag">Day summary</div>
@@ -123,28 +134,30 @@ const timeOf = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: '2-d
                 </div>
                 <div v-if="busy" class="dcMsg ai sending"><div class="dcText">Coach is reading…</div></div>
             </div>
+        </div>
 
+        <div class="dcComposer">
             <div v-if="error" class="dcError txt-small">{{ error }}</div>
-
             <div v-if="pending.length" class="dcPending">
                 <span v-for="(src, i) in pending" :key="i" class="dcThumb">
                     <img :src="src" alt="chart to send" />
                     <i class="uil uil-times pointerClass" title="Remove" v-on:click="pending.splice(i, 1)"></i>
                 </span>
             </div>
-
             <div class="dcInput">
                 <button type="button" class="dcIcon" title="Attach chart screenshots (or paste / drop them)" v-on:click="fileEl.click()" :disabled="busy">
                     <i class="uil uil-image-plus"></i>
                 </button>
                 <input ref="fileEl" type="file" accept="image/*" multiple class="d-none" @change="onPick" />
-                <textarea v-model="draft" rows="2" class="form-control form-control-sm"
-                    placeholder="Why this entry? What did you see on the chart? (Enter to send, Shift+Enter new line, paste a screenshot)"
-                    @keydown="onKey" @paste="onPaste" :disabled="busy"></textarea>
-                <button type="button" class="dcSend" v-on:click="post('send')" :disabled="busy">Send</button>
+                <textarea ref="inputEl" v-model="draft" rows="1" placeholder="Why this entry? What did you see?"
+                    @keydown="onKey" @paste="onPaste" @input="grow" :disabled="busy"></textarea>
+                <button type="button" class="dcSend" v-on:click="post('send')" :disabled="busy" title="Send">
+                    <i class="uil uil-message"></i>
+                </button>
             </div>
-            <div class="mt-1 text-end">
-                <button type="button" class="dcLink txt-small" v-on:click="post('summary')" :disabled="busy || !messages.length">
+            <div class="dcFoot">
+                <span class="text-muted">Enter send · Shift+Enter new line · paste or drop up to {{ MAX_IMAGES }} charts</span>
+                <button type="button" class="dcLink" v-on:click="post('summary')" :disabled="busy || !messages.length">
                     <i class="uil uil-clipboard-notes me-1"></i>Summarize day
                 </button>
             </div>
@@ -153,29 +166,47 @@ const timeOf = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: '2-d
 </template>
 
 <style scoped>
-.dcBox { border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 0.5rem; padding: 0.6rem; background: rgba(255, 255, 255, 0.02); }
-.dcList { max-height: 460px; overflow-y: auto; display: flex; flex-direction: column; gap: 0.5rem; padding: 0.2rem; }
-.dcEmpty { padding: 0.5rem; }
-.dcMsg { max-width: 85%; padding: 0.5rem 0.7rem; border-radius: 0.7rem; font-size: 0.88rem; }
-.dcMsg.me { align-self: flex-end; background: rgba(47, 155, 255, 0.16); border-bottom-right-radius: 0.2rem; }
-.dcMsg.ai { align-self: flex-start; background: rgba(255, 255, 255, 0.06); border-bottom-left-radius: 0.2rem; }
+.dcBox { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.dcList { flex: 1; overflow-y: auto; min-height: 0; }
+.dcInner { max-width: 860px; margin: 0 auto; padding: 1rem 1rem 0.5rem; display: flex; flex-direction: column; gap: 0.9rem; }
+.dcEmpty { margin: 18vh auto 0; text-align: center; max-width: 480px; }
+.dcEmptyTitle { font-size: 1.4rem; font-weight: 600; margin-bottom: 0.5rem; }
+.dcMsg { max-width: 80%; padding: 0.65rem 0.9rem; border-radius: 1rem; font-size: 0.95rem; line-height: 1.55; }
+.dcMsg.me { align-self: flex-end; background: rgba(47, 155, 255, 0.16); border-bottom-right-radius: 0.25rem; }
+.dcMsg.ai { align-self: flex-start; background: rgba(255, 255, 255, 0.05); border-bottom-left-radius: 0.25rem; }
 .dcMsg.summary { max-width: 100%; align-self: stretch; border: 1px solid rgba(245, 197, 66, 0.45); background: rgba(245, 197, 66, 0.07); }
 .dcMsg.sending { opacity: 0.6; }
-.dcTag { font-size: 0.7rem; font-weight: 700; color: #f5c542; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 0.2rem; }
+.dcTag { font-size: 0.72rem; font-weight: 700; color: #f5c542; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 0.25rem; }
 .dcText { white-space: pre-wrap; word-break: break-word; }
-.dcTime { font-size: 0.68rem; opacity: 0.5; margin-top: 0.25rem; }
-.dcImgs { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-bottom: 0.35rem; }
-.dcImgs img { max-width: 260px; max-height: 180px; border-radius: 0.4rem; display: block; }
-.dcError { color: #F6465D; margin-top: 0.4rem; }
-.dcPending { display: flex; gap: 0.4rem; margin-top: 0.5rem; flex-wrap: wrap; }
+.dcTime { font-size: 0.7rem; opacity: 0.5; margin-top: 0.3rem; }
+.dcImgs { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.4rem; }
+.dcImgs img { max-width: min(520px, 100%); max-height: 340px; border-radius: 0.5rem; display: block; }
+.dcComposer { max-width: 860px; width: 100%; margin: 0 auto; padding: 0.5rem 1rem 0.9rem; }
+.dcError { color: #F6465D; margin-bottom: 0.4rem; }
+.dcPending { display: flex; gap: 0.5rem; margin-bottom: 0.5rem; flex-wrap: wrap; }
 .dcThumb { position: relative; }
-.dcThumb img { height: 56px; border-radius: 0.3rem; display: block; }
+.dcThumb img { height: 64px; border-radius: 0.35rem; display: block; }
 .dcThumb i { position: absolute; top: -6px; right: -6px; background: #222; border-radius: 50%; padding: 0 3px; font-size: 0.8rem; }
-.dcInput { display: flex; gap: 0.4rem; align-items: flex-end; margin-top: 0.5rem; }
-.dcInput textarea { resize: vertical; }
-.dcIcon, .dcSend, .dcLink { border: 0; border-radius: 0.4rem; color: inherit; }
-.dcIcon { background: rgba(255, 255, 255, 0.06); padding: 0.35rem 0.55rem; font-size: 1.05rem; }
-.dcSend { background: rgba(47, 155, 255, 0.25); color: #2f9bff; font-weight: 600; padding: 0.4rem 0.8rem; }
+.dcInput {
+    display: flex; gap: 0.35rem; align-items: center;
+    border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 1.5rem; padding: 0.3rem 0.35rem 0.3rem 0.5rem;
+    background: rgba(255, 255, 255, 0.04);
+}
+.dcInput:focus-within { border-color: rgba(47, 155, 255, 0.5); }
+.dcInput textarea {
+    flex: 1; resize: none; border: 0; outline: 0; background: transparent; color: inherit;
+    font-size: 0.92rem; line-height: 1.45; max-height: 30vh; padding: 0.35rem 0.25rem; overflow-y: auto;
+}
+.dcInput textarea::placeholder { color: rgba(237, 240, 247, 0.4); }
+.dcIcon, .dcSend, .dcLink { border: 0; color: inherit; }
+.dcIcon, .dcSend {
+    width: 34px; height: 34px; flex-shrink: 0; border-radius: 50%;
+    display: inline-flex; align-items: center; justify-content: center; font-size: 1.1rem; padding: 0;
+}
+.dcIcon { background: transparent; opacity: 0.75; }
+.dcIcon:hover { background: rgba(255, 255, 255, 0.08); opacity: 1; }
+.dcSend { background: #2f9bff; color: #fff; }
+.dcFoot { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; font-size: 0.72rem; margin-top: 0.35rem; padding: 0 0.6rem; }
 .dcLink { background: transparent; color: #f5c542; }
-button:disabled { opacity: 0.5; }
+button:disabled { opacity: 0.45; }
 </style>

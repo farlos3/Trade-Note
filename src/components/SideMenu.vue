@@ -61,6 +61,9 @@ const weeklyPlanDue = computed(() => weeklyGate.value === 'review' || weeklyGate
                     <i class="uil uil-calendar-alt me-2"></i>Weekly Plan
                     <span v-if="weeklyPlanDue" class="dueDot" title="Weekly plan needs attention"></span>
                 </a>
+                <a v-bind:class="[pageId === 'journalChat' ? 'activeNavCss' : '', 'nav-link', 'mb-1']" href="/journal-chat">
+                    <i class="uil uil-comments-alt me-2"></i>AI Trade Talk
+                </a>
                 <a id="step6" v-bind:class="[pageId === 'diary' ? 'activeNavCss' : '', 'nav-link', 'mb-1']" href="/diary">
                     <i class="uil uil-diary me-2"></i>Diary
                 </a>

@@ -128,6 +128,16 @@ const routes = [{
             import('../views/Daily.vue')
     },
     {
+        path: '/journal-chat',
+        name: 'journalChat',
+        meta: {
+            title: "AI Trade Talk",
+            layout: DashboardLayout
+        },
+        component: () =>
+            import('../views/JournalChat.vue')
+    },
+    {
         path: '/mindset',
         name: 'mindset',
         meta: {
