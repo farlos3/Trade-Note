@@ -66,7 +66,7 @@ terminal, a config and an agent per account — not set up.
 
 | File | Purpose |
 |------|---------|
-| `index.mjs` | **Backend.** Express + Parse Server. Custom endpoints: R2 upload/delete, `POST /api/account` (MT5 balance + dated `cashFlows`), `GET /api/analysis/behavior` (rule-based stats + daily P&L breakdown + notes), `GET /api/analysis/fingerprint`, `POST /api/analysis/ai-summary` (Claude LLM, off unless `ANTHROPIC_API_KEY`), `POST /api/sheets-webhook` (one manual trade per Google Sheet row — see `mt5-sync/google-apps-script/`). |
+| `index.mjs` | **Backend.** Express + Parse Server. Custom endpoints: R2 upload/delete, `POST /api/account` (MT5 balance + dated `cashFlows`), `GET /api/analysis/behavior` (rule-based stats + daily P&L breakdown + notes), `GET /api/analysis/fingerprint`, `POST /api/analysis/ai-summary` (Claude LLM, off unless `ANTHROPIC_API_KEY`), `GET/POST /api/daychat` (History day journal chat, `dayChats` class; a vision model whatever `AI_PROVIDER` is: Gemini first, Groq fallback, per the keys set (`DAYCHAT_MODELS` overrides); prompt in `mcp-server/skills/day-coach.mjs`), `POST /api/sheets-webhook` (one manual trade per Google Sheet row — see `mt5-sync/google-apps-script/`). |
 | `index.html` | SPA entry HTML (Vite). |
 | `package.json` / `package-lock.json` | Frontend + backend deps and scripts. |
 | `vite.config.js` | Vite build/dev config. `optimizeDeps.include` + `server.warmup` to cut first-visit lazy-compile lag. |
@@ -93,7 +93,7 @@ terminal, a config and an agent per account — not set up.
 | File | Purpose |
 |------|---------|
 | `src/views/Dashboard.vue` | Home dashboard: stat tiles (2-tier: Total Trades / Profit / Win Rate hero), Equity chart (withdrawal-aware), Cumulated P&L, per-side stats. |
-| `src/views/Daily.vue` | **History** page. Per-day cards; Daily/Weekly/Monthly filter with group subtotals. |
+| `src/views/Daily.vue` | **History** page. Per-day cards; Daily/Weekly/Monthly filter with group subtotals. Each card has a **Journal chat** (`DayChat.vue`). |
 | `src/views/Calendar.vue` | Monthly P&L calendar grid. |
 | `src/views/PlanVsActual.vue` | **Daily Results → Growth Forecast** (with optional Plan benchmark). Uses actual daily trading results (empirical win-day rate, mean/median/recent daily % & $/day pace, real trading-day cadence) to project future equity growth and bootstrap P10–P90 outcome bands from today's live balance (`useScopedMt5Balance`), plus fixed-cost drag, goal ETA/odds, net-contribution breakeven, projected lot scaling, and collapsible Plan Benchmark & Fixed Costs settings. |
 | `src/views/Stats.vue` | Win-rate / net P&L by **Technique tag** — reads trades + tag assignments directly rather than Dashboard's selection-filtered `groups.tags`, so it shows every technique, not just the ones ticked in the tag filter. |
@@ -124,6 +124,7 @@ terminal, a config and an agent per account — not set up.
 | `src/components/PlanSelector.vue` | Active-plan dropdown. |
 | `src/components/PlanDepositsEditor.vue` / `PlanWithdrawalsEditor.vue` | Edit a plan's deposits / withdrawals. |
 | `src/components/PlanLotSizing.vue` | Lot for one day's target $ over the plan's `targetPips` (or an options table when blank), floored to 0.01. Shared by Trading Plan (starting balance) and Plan vs Actual (real balance). |
+| `src/components/DayChat.vue` | Per-day journal chat on History cards: post chart screenshots (attach, paste or drop; shrunk to 1600px JPEG, max 4 per message) and reasoning; a coach (Groq/Gemini vision model) replies grounded in that day's trades and asks one question back; **Summarize day** appends an end-of-day summary. Lazy-loads on open. Backend `/api/daychat`; images in R2 under `daychat/`. |
 | `src/components/MonteCarloSim.vue` | **Monte Carlo Simulation**, its own tab on Trading Plan: start balance (Plan = the plan's starting balance; Current = active MT5 account balance, else the plan's; or Custom), risk %/trade, win rate, RR, trades/day, daily loss limit %, goal (plan goal, else 2× start). Fetches its own defaults from `/api/analysis/behavior` over the last 90 days on the active account (win rate, avgWin/avgLoss, trades ÷ traded days); risk %, limit and start choice persisted in localStorage (`tradenote_risk_sim_v1`). Shows expectancy (R and % of balance), break-even win rate, Kelly / half-Kelly risk with a warning when a +EV edge is over-risked into shrinking, losses/day that fit under the limit, compounded growth/trade, trades to goal, a losses-in-a-row table (`LossStreakTable.vue`, also on the Per-Trade Plan tab sharing the same risk %), an RR 1:1/1.5/2/yours table, and a 1,000-path Monte Carlo (60 trading days, every path drawn, best/median/worst highlighted; hover a path for its return, drawdown, W/L and limit days, click to pin; the plan's every-trade-wins line (`planPct`) dashed on the same chart) via `utils/riskSim.js`. |
 | `src/components/LoginRegister.vue` | Shared auth form. |
 | `src/components/FpDate.vue` | Flatpickr date field wrapper. |

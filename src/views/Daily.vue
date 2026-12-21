@@ -4,6 +4,7 @@ import Filters from '../components/Filters.vue'
 import SpinnerLoadingPage from '../components/SpinnerLoadingPage.vue';
 import Calendar from '../components/Calendar.vue';
 import Screenshot from '../components/Screenshot.vue'
+import DayChat from '../components/DayChat.vue'
 
 import { spinnerLoadingPage, calendarData, filteredTrades, screenshots, diaries, modalDailyTradeOpen, amountCase, markerAreaOpen, screenshot, tradeScreenshotChanged, excursion, tradeExcursionChanged, spinnerSetups, spinnerSetupsText, tradeExcursionId, tradeExcursionDateUnix, hasData, tradeId, excursions, saveButton, itemTradeIndex, tradeIndex, tradeIndexPrevious, spinnerLoadMore, endOfList, selectedGrossNet, availableTags, tradeTagsChanged, tagInput, tags, tradeTags, showTagsList, selectedTagIndex, tradeTagsId, tradeTagsDateUnix, newTradeTags, notes, tradeNote, tradeNoteChanged, tradeReason, tradeReasonChanged, tradeNoteDateUnix, tradeNoteId, availableTagsArray, timeZoneTrade, screenshotsInfos, idCurrentType, idCurrentNumber, tabGettingScreenshots, currentUser, apis, satisfactionTradeArray, satisfactionArray } from '../stores/globals';
 
@@ -1126,6 +1127,7 @@ function getOHLC(date, symbol, type) {
                                                     @change="onDayFileChange($event, itemTrade.dateUnix)" />
                                             </label>
                                         </div>
+                                        <DayChat :date-unix="itemTrade.dateUnix" class="mt-1" />
                                         <div>
                                             <span
                                                 v-for="tags in tags.filter(obj => obj.tradeId == itemTrade.dateUnix.toString())">

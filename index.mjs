@@ -23,6 +23,7 @@ import dayjsTimezone from 'dayjs/plugin/timezone.js';
 dayjs.extend(dayjsUtc); dayjs.extend(dayjsTimezone);
 import { flattenTrades, computeStats, findBehaviorPatterns, computeDailyBreakdown } from './mcp-server/analysis.mjs';
 import { buildSystemPrompt, headingsFor, normalizeLang, deriveMetrics } from './mcp-server/skills/behavior-coach.mjs';
+import { buildDayCoachPrompt, shapeDayTrades, toGeminiContents, toOpenAIMessages, stripThinking } from './mcp-server/skills/day-coach.mjs';
 import Stripe from 'stripe';
 import { S3Client, PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
 import { randomUUID } from 'crypto';
@@ -838,6 +839,154 @@ const setupApiRoutes = (app) => {
             res.status(500).send({ error: msg })
         }
     });
+
+    /**********************************************
+     * Day journal chat (History page). One `dayChats` record per user + trade-tz day
+     * (dateUnix = start of day in the trade tz, as the day cards use) holding
+     * messages [{ role: 'user'|'ai', text, images: [{ url, key }], kind?, at }].
+     *   GET  /api/daychat?dateUnix=           -> { messages }
+     *   POST /api/daychat { dateUnix, tz, account?, action: 'send'|'summary', text?, images?: [dataURL] }
+     * 'send' stores the trader's message (charts go to R2), then the coach replies;
+     * 'summary' appends an end-of-day summary. A vision model is used whatever
+     * AI_PROVIDER is, because the reply has to see the chart images (the Claude
+     * bridge is text-only and unreachable from Render): Groq when GROQ_API_KEY is
+     * set, else Gemini. A failed model call keeps the trader's message and returns aiError.
+     **********************************************/
+    const groqKey = process.env.GROQ_API_KEY || null
+    // Gemini Flash reads charts better than Groq's 27B vision models, so it goes first;
+    // Groq is the fallback (and the only one when there is no Gemini key).
+    // DAYCHAT_MODELS overrides the list: "gemini:<model>" or "groq:<model>", tried in order.
+    const DAYCHAT_CHAIN = (process.env.DAYCHAT_MODELS
+        ? process.env.DAYCHAT_MODELS.split(',').map((x) => x.trim()).filter(Boolean)
+        : [...(geminiKey ? ['gemini:gemini-flash-latest', 'gemini:gemini-flash-lite-latest'] : []),
+            ...(groqKey ? ['groq:qwen/qwen3.8-27b', 'groq:qwen/qwen3.6-27b'] : [])])
+        .map((x) => { const i = x.indexOf(':'); return { provider: x.slice(0, i), model: x.slice(i + 1) } })
+        .filter((x) => (x.provider === 'gemini' && geminiKey) || (x.provider === 'groq' && groqKey))
+    const DAYCHAT_PROVIDER = DAYCHAT_CHAIN.length ? DAYCHAT_CHAIN.map((x) => x.provider).join('>') : null
+    const dayChatModel = async (system, history) => {
+        let lastErr = 'no model configured'
+        for (const { provider, model } of DAYCHAT_CHAIN) {
+            try {
+                if (provider === 'groq') {
+                    const { data } = await axios.post('https://api.groq.com/openai/v1/chat/completions', {
+                        model, messages: await toOpenAIMessages(system, history, fetchImageForModel),
+                        max_tokens: 2048, temperature: 0.5, reasoning_format: 'hidden',
+                    }, { headers: { Authorization: `Bearer ${groqKey}`, 'Content-Type': 'application/json' }, timeout: 120000 })
+                    const text = stripThinking(data.choices?.[0]?.message?.content)
+                    if (text) return { text, model }
+                    lastErr = `groq ${model}: no answer`
+                    continue
+                }
+                const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`
+                const { data } = await axios.post(url, {
+                    systemInstruction: { parts: [{ text: system }] },
+                    contents: await toGeminiContents(history, fetchImageForModel),
+                    generationConfig: { maxOutputTokens: 4096, temperature: 0.5 },
+                }, { headers: { 'x-goog-api-key': geminiKey, 'Content-Type': 'application/json' }, timeout: 120000 })
+                const cand = (data.candidates || [])[0]
+                const text = ((cand && cand.content && cand.content.parts) || []).map((p) => p.text).filter(Boolean).join('\n').trim()
+                if (text) return { text, model }
+                lastErr = `gemini ${model}: no answer` + (cand && cand.finishReason ? ` (${cand.finishReason})` : '')
+            } catch (e) {
+                const d = e?.response?.data
+                lastErr = `${provider} ${model}: ${d?.error?.message || d?.error || e.message}`
+                // any failure (dead key, busy, model retired) moves on to the next entry
+            }
+        }
+        return { error: lastErr }
+    }
+    const DAYCHAT_MAX_IMAGES_PER_MESSAGE = 4
+    const dayChatQuery = (userId, dateUnix) => {
+        const q = new ParseNode.Query(ParseNode.Object.extend('dayChats'))
+        q.equalTo('user', { __type: 'Pointer', className: '_User', objectId: userId })
+        q.equalTo('dateUnix', dateUnix)
+        return q
+    }
+    const fetchImageForModel = async (url) => {
+        try {
+            if (url.startsWith('data:')) {
+                const m = url.match(/^data:(.+);base64,(.*)$/)
+                return m ? { mimeType: m[1], data: m[2] } : null
+            }
+            const r = await axios.get(url, { responseType: 'arraybuffer', timeout: 20000 })
+            return { mimeType: r.headers['content-type'] || 'image/png', data: Buffer.from(r.data).toString('base64') }
+        } catch { return null }
+    }
+
+    app.get('/api/daychat', requireAuth, async (req, res) => {
+        const dateUnix = Number(req.query.dateUnix)
+        if (!Number.isFinite(dateUnix)) return res.status(400).send({ error: 'dateUnix is required' })
+        try {
+            const chat = await dayChatQuery(req.tradenoteUserId, dateUnix).first({ useMasterKey: true })
+            res.json({ messages: (chat && chat.get('messages')) || [], aiEnabled: !!DAYCHAT_PROVIDER })
+        } catch (e) {
+            res.status(500).send({ error: e.message })
+        }
+    })
+
+    app.post('/api/daychat', requireAuth, express.json({ limit: '30mb' }), async (req, res) => {
+        const dateUnix = Number(req.body.dateUnix)
+        const action = req.body.action === 'summary' ? 'summary' : 'send'
+        const text = typeof req.body.text === 'string' ? req.body.text.trim().slice(0, 8000) : ''
+        const rawImages = Array.isArray(req.body.images) ? req.body.images.filter((x) => typeof x === 'string' && x.startsWith('data:image/')) : []
+        if (!Number.isFinite(dateUnix)) return res.status(400).send({ error: 'dateUnix is required' })
+        if (rawImages.length > DAYCHAT_MAX_IMAGES_PER_MESSAGE) return res.status(400).send({ error: `At most ${DAYCHAT_MAX_IMAGES_PER_MESSAGE} images per message` })
+        if (action === 'send' && !text && !rawImages.length) return res.status(400).send({ error: 'Write something or attach a chart' })
+        const tz = req.body.tz || process.env.TRADENOTE_TZ || 'UTC'
+        try {
+            let chat = await dayChatQuery(req.tradenoteUserId, dateUnix).first({ useMasterKey: true })
+            if (!chat) {
+                chat = new (ParseNode.Object.extend('dayChats'))()
+                chat.set('user', { __type: 'Pointer', className: '_User', objectId: req.tradenoteUserId })
+                chat.set('dateUnix', dateUnix)
+                const acl = new ParseNode.ACL()
+                acl.setReadAccess(req.tradenoteUserId, true)
+                acl.setWriteAccess(req.tradenoteUserId, true)
+                chat.setACL(acl)
+            }
+            const messages = chat.get('messages') || []
+
+            if (action === 'send') {
+                const images = []
+                for (const dataUrl of rawImages) {
+                    const m = dataUrl.match(/^data:(image\/[a-z0-9.+-]+);base64,(.*)$/i)
+                    if (!m) return res.status(400).send({ error: 'Invalid image' })
+                    if (r2Enabled) {
+                        const ext = (m[1].split('/')[1] || 'png').split('+')[0]
+                        const key = `daychat/${req.tradenoteUserId}-${dateUnix}-${randomUUID()}.${ext}`
+                        await r2Client.send(new PutObjectCommand({ Bucket: r2Bucket, Key: key, Body: Buffer.from(m[2], 'base64'), ContentType: m[1] }))
+                        images.push({ url: `${r2PublicUrl}/${key}`, key })
+                    } else {
+                        images.push({ url: dataUrl })   // no R2: kept inline (the client shrinks images first)
+                    }
+                }
+                messages.push({ role: 'user', text, images, at: new Date().toISOString() })
+            }
+
+            let aiError = null
+            if (!DAYCHAT_PROVIDER) {
+                aiError = 'AI is off: set GROQ_API_KEY or GEMINI_API_KEY on the server'
+            } else if (messages.length) {
+                const days = await fetchDayDocs({ fromUnix: dateUnix, toUnix: dateUnix + 86400, userId: req.tradenoteUserId, account: req.body.account })
+                const day = new Date(dateUnix * 1000).toLocaleDateString('en-CA', { timeZone: tz })
+                const system = buildDayCoachPrompt({ day, trades: shapeDayTrades(flattenTrades(days), tz), mode: action })
+                const history = action === 'summary' ? [...messages, { role: 'user', text: 'Summarize my day now.' }] : messages
+                const out = await dayChatModel(system, history)
+                if (out.text) {
+                    messages.push({ role: 'ai', text: out.text, model: out.model, images: [], at: new Date().toISOString(), ...(action === 'summary' ? { kind: 'summary' } : {}) })
+                } else {
+                    aiError = out.error
+                }
+            }
+
+            chat.set('messages', messages)
+            await chat.save(null, { useMasterKey: true })
+            res.json({ messages, aiError })
+        } catch (e) {
+            console.error(' -> daychat error', e.message)
+            res.status(500).send({ error: e.message })
+        }
+    })
 
     /**********************************************
      * CLOUDFLARE R2 IMAGE STORAGE

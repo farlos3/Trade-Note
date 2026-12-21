@@ -111,3 +111,5 @@ services:
         sync: false
       - key: GEMINI_API_KEY
         sync: false
+      - key: GROQ_API_KEY       # History day journal chat (vision); see .env.example
+        sync: false
