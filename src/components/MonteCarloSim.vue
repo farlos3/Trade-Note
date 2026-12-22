@@ -175,7 +175,17 @@ const dayLabel = (x) => (x.reachedDay != null ? `${x.reachedDay}d` : 'not reache
 
 const chartEl = ref(null)
 let chart = null
-let mouseDay = null
+const mouse = ref(null)   // { x, y, day } under the cursor
+// Own tooltip, not ECharts': line hover (triggerLineEvent) gives no item tooltip, and an
+// axis tooltip marks a point on all 1,000 lines.
+const tip = computed(() => {
+    const x = hoverId.value != null && mc.value?.paths[hoverId.value]
+    if (!x || !mouse.value) return null
+    let day = Math.min(Math.max(0, Math.round(mouse.value.day)), x.series.length - 1)
+    while (day > 0 && x.series[day] == null) day--   // past the goal day: last point
+    const val = x.series[day], pl = val - start.value
+    return { x, day, val, pl, pct: (pl / start.value) * 100, role: pathRole(x), left: mouse.value.x, top: mouse.value.y }
+})
 const INK_MUTED = 'rgba(237,240,247,0.55)'
 const GREY = 'rgba(148,163,184,0.08)'   // faint: 1,000 overlapping lines read as a density cloud
 const idOf = (e) => (typeof e.seriesId === 'string' && e.seriesId.startsWith('p') ? Number(e.seriesId.slice(1)) : null)
@@ -191,8 +201,9 @@ function render() {
         // Line hover (triggerLineEvent) carries no dataIndex, so read the day from the mouse x.
         chart.getZr().on('mousemove', (e) => {
             const d = chart.convertFromPixel({ xAxisIndex: 0 }, [e.offsetX, e.offsetY])
-            mouseDay = Array.isArray(d) ? d[0] : d
+            mouse.value = { x: e.offsetX, y: e.offsetY, day: Array.isArray(d) ? d[0] : d }
         })
+        chart.getZr().on('globalout', () => { mouse.value = null })
     }
     const { paths, best, median, worst } = mc.value
     const hi = new Map([[best.id, ['#00CA73', 'Best']], [median.id, ['#2f9bff', 'Median']], [worst.id, ['#F6465D', 'Worst']]])
@@ -236,32 +247,6 @@ function render() {
         backgroundColor: 'transparent',
         animation: false,   // 1,000 lines
         grid: { left: 56, right: 16, top: 16, bottom: 32 },
-        tooltip: {
-            // item, not axis: an axis tooltip marks a point on all 1,000 lines
-            trigger: 'item', backgroundColor: 'rgba(20,22,28,0.95)', borderColor: 'rgba(255,255,255,0.1)',
-            textStyle: { color: 'rgba(237,240,247,0.92)', fontSize: 12 },
-            formatter: (i) => {
-                const x = mc.value?.paths[idOf(i)]
-                let day = i.dataIndex, val = i.value
-                if (val == null && x && mouseDay != null) {
-                    // day under the mouse; past the path's end (goal hit) use its last point
-                    day = Math.min(Math.max(0, Math.round(mouseDay)), x.series.length - 1)
-                    while (day > 0 && x.series[day] == null) day--
-                    val = x.series[day]
-                }
-                if (val == null) return ''
-                const s0 = start.value, pl = val - s0
-                const col = pl >= 0 ? '#00CA73' : '#F6465D', sign = pl >= 0 ? '+' : '−'
-                const rows = [`${i.marker}<b>${i.seriesName}</b> · Day ${day}`,
-                    `Balance: <b>${fmt(val)}</b>`,
-                    `P/L: <span style="color:${col}">${sign}${fmt(Math.abs(pl))} (${sign}${fmt(Math.abs(pl / s0 * 100), 1)}%)</span>`]
-                if (x) {
-                    rows.push(`End: ${fmt(x.final)} · Goal: ${x.reachedDay != null ? `day ${x.reachedDay}` : 'not reached'}`)
-                    rows.push(`Max DD: <span style="color:#F6465D">−${fmt(x.maxDD, 1)}%</span> · ${x.wins}W / ${x.losses}L`)
-                }
-                return rows.join('<br/>')
-            },
-        },
         xAxis: { type: 'category', data: Array.from({ length: DAYS + 1 }, (_, i) => i), axisLabel: { color: INK_MUTED, fontSize: 10 }, name: 'trading days', nameLocation: 'middle', nameGap: 22, nameTextStyle: { color: INK_MUTED, fontSize: 10 } },
         yAxis: { type: 'value', scale: true, splitLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } }, axisLabel: { color: INK_MUTED, fontSize: 10, formatter: (v) => fmtCompact(v, 0) } },
         series,
@@ -413,7 +398,16 @@ onBeforeUnmount(() => { window.removeEventListener('resize', onResize); if (char
                         <button type="button" class="rsBtn" v-on:click="run">Re-run</button>
                     </div>
                 </div>
-                <div ref="chartEl" class="rsChart"></div>
+                <div class="rsChartWrap">
+                    <div ref="chartEl" class="rsChart"></div>
+                    <div v-if="tip" class="rsTip" :style="{ left: tip.left + 14 + 'px', top: tip.top + 14 + 'px', transform: tip.left > (chartEl?.clientWidth || 0) / 2 ? 'translateX(calc(-100% - 28px))' : '' }">
+                        <b>Path #{{ tip.x.id + 1 }}</b><span v-if="tip.role"> ({{ tip.role }})</span> · Day {{ tip.day }}<br />
+                        Balance: <b>{{ fmt(tip.val) }}</b><br />
+                        P/L: <span :class="tip.pl >= 0 ? 'greenTrade' : 'redTrade'">{{ tip.pl >= 0 ? '+' : '−' }}{{ fmt(Math.abs(tip.pl)) }} ({{ tip.pl >= 0 ? '+' : '−' }}{{ fmt(Math.abs(tip.pct), 1) }}%)</span><br />
+                        End: {{ fmt(tip.x.final) }} · Goal: {{ tip.x.reachedDay != null ? 'day ' + tip.x.reachedDay : 'not reached' }}<br />
+                        Max DD: <span class="redTrade">−{{ fmt(tip.x.maxDD, 1) }}%</span> · {{ tip.x.wins }}W / {{ tip.x.losses }}L
+                    </div>
+                </div>
                 <div class="rsPath" v-if="shownPath">
                     <div class="rsPathHead">
                         <strong>Path #{{ shownPath.id + 1 }}</strong>
@@ -511,6 +505,9 @@ onBeforeUnmount(() => { window.removeEventListener('resize', onResize); if (char
 .rsTable th:first-child, .rsTable td:first-child { text-align: left; }
 .rsTable tr.mine td { background: rgba(47, 155, 255, 0.08); }
 .rsChart { width: 100%; height: clamp(280px, 42vh, 420px); }
+.rsChartWrap { position: relative; }
+.rsTip { position: absolute; z-index: 5; pointer-events: none; white-space: nowrap; padding: 6px 10px; border-radius: 6px;
+    background: rgba(20,22,28,0.95); border: 1px solid rgba(255,255,255,0.1); color: rgba(237,240,247,0.92); font-size: 12px; line-height: 1.5; }
 .rsPath { border-top: 1px solid rgba(255, 255, 255, 0.06); margin: 0.5rem 0; padding-top: 0.6rem; font-size: 0.85rem; }
 .rsPathGrid {
     display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.6rem; margin-top: 0.4rem;
