@@ -188,27 +188,29 @@ const tip = computed(() => {
 })
 const INK_MUTED = 'rgba(237,240,247,0.55)'
 const GREY = 'rgba(148,163,184,0.08)'   // faint: 1,000 overlapping lines read as a density cloud
-const idOf = (e) => (typeof e.seriesId === 'string' && e.seriesId.startsWith('p') ? Number(e.seriesId.slice(1)) : null)
+let seriesPathIds = []   // series index -> path id; line events (triggerLineEvent) carry no seriesId
+const idOf = (e) => seriesPathIds[e.seriesIndex] ?? null
 function render() {
     if (!chartEl.value || !mc.value) return
     // The chart div sits under v-if, so it can be a new element since the last render.
     if (chart && chart.getDom() !== chartEl.value) { chart.dispose(); chart = null }
     if (!chart) {
         chart = echarts.init(chartEl.value)
-        chart.on('mouseover', (e) => { const id = idOf(e); if (id != null) hoverId.value = id })
-        chart.on('mouseout', () => { hoverId.value = null })
+        chart.on('mouseover', (e) => {  const id = idOf(e); if (id != null) hoverId.value = id })
+        chart.on('mouseout', () => {  hoverId.value = null })
         chart.on('click', (e) => { const id = idOf(e); if (id != null) pinnedId.value = pinnedId.value === id ? null : id })
         // Line hover (triggerLineEvent) carries no dataIndex, so read the day from the mouse x.
         chart.getZr().on('mousemove', (e) => {
-            const d = chart.convertFromPixel({ xAxisIndex: 0 }, [e.offsetX, e.offsetY])
+            const d = chart.convertFromPixel({ gridIndex: 0 }, [e.offsetX, e.offsetY])
             mouse.value = { x: e.offsetX, y: e.offsetY, day: Array.isArray(d) ? d[0] : d }
         })
         chart.getZr().on('globalout', () => { mouse.value = null })
     }
     const { paths, best, median, worst } = mc.value
     const hi = new Map([[best.id, ['#00CA73', 'Best']], [median.id, ['#2f9bff', 'Median']], [worst.id, ['#F6465D', 'Worst']]])
-    const series = paths
-        .slice().sort((a, b) => (hi.has(a.id) ? 1 : 0) - (hi.has(b.id) ? 1 : 0)) // highlighted paths drawn last, on top
+    const ordered = paths.slice().sort((a, b) => (hi.has(a.id) ? 1 : 0) - (hi.has(b.id) ? 1 : 0)) // highlighted paths drawn last, on top
+    seriesPathIds = ordered.map((x) => x.id)
+    const series = ordered
         .map((x) => {
             const h = hi.get(x.id)
             return {
