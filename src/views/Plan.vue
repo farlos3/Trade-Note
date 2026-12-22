@@ -96,7 +96,12 @@ const tradePct = computed(() => numOrNull(activePlan.value.tradePct))
 // Risk % shared with the Monte Carlo tab (same localStorage entry), so both show one number.
 const SIM_KEY = 'tradenote_risk_sim_v1'
 const simSaved = () => { try { return JSON.parse(localStorage.getItem(SIM_KEY)) || {} } catch { return {} } }
-const streakRisk = ref(simSaved().riskPct ?? 10)
+// Nothing saved yet: risk = the plan's target % / RR, the same default the Monte Carlo uses.
+const planRiskDefault = () => {
+    const r = tradePct.value / (numOrNull(activePlan.value.rr) > 0 ? numOrNull(activePlan.value.rr) : 1)
+    return r > 0 && r < 100 ? Math.round(r * 100) / 100 : 10
+}
+const streakRisk = ref(simSaved().riskPct ?? planRiskDefault())
 watch(streakRisk, (v) => { if (v > 0 && v < 100) localStorage.setItem(SIM_KEY, JSON.stringify({ ...simSaved(), riskPct: v })) })
 const tradeAmount = computed(() => numOrNull(activePlan.value.tradeAmount))
 const isAmountMode = computed(() => targetMode.value === 'amount')
@@ -150,6 +155,7 @@ function applyGoalSeekToTarget() {
 /* ---- Pip distance & lot sizing ---- */
 
 const lotSize = computed(() => numOrNull(activePlan.value.lotSize))
+const rr = computed(() => (numOrNull(activePlan.value.rr) > 0 ? numOrNull(activePlan.value.rr) : 1))
 
 const trade1TargetDollars = computed(() => {
     if (isAmountMode.value) return tradeAmount.value > 0 ? tradeAmount.value : null
@@ -211,6 +217,8 @@ const rows = computed(() => {
             ...r,
             lot,
             tpSlPips,
+            slPips: tpSlPips != null ? tpSlPips / rr.value : null,
+            risk: r.profit > 0 ? r.profit / rr.value : null,
             isNext: r.n === nextN,
             isGoalHit: goal.value > 0 && r.n === goalHitN,
         }
@@ -453,6 +461,11 @@ watch([projection, tracker, goal, activeTab], async ([p, , , tab]) => {
                     <input type="number" min="0" step="0.01" placeholder="e.g. 0.05" class="form-control form-control-sm"
                         v-model="activePlan.lotSize" />
                 </div>
+                <div>
+                    <label class="planLabel">RR (1 : x)</label>
+                    <input type="number" min="0.1" step="0.1" placeholder="1" class="form-control form-control-sm"
+                        v-model="activePlan.rr" />
+                </div>
             </div>
 
             <!-- ---------- Live Progress from History ---------- -->
@@ -632,8 +645,9 @@ watch([projection, tracker, goal, activeTab], async ([p, , , tab]) => {
                     <strong v-if="nextTradeDollars > 0">+{{ fmt(nextTradeDollars) }}</strong>
                     <span v-if="nextTradeBasis"> ({{ nextTradeBasis }})</span>
                     <template v-if="nextTradeLot != null"> · <strong>{{ fmt(nextTradeLot, 2) }} lot</strong></template>
-                    <template v-if="nextTradePips != null"> · {{ fmt(nextTradePips, 0) }} pips</template> —
-                    Lot, TP and SL (RR 1:1) are worked out from this target and filled in on
+                    <template v-if="nextTradePips != null"> · TP {{ fmt(nextTradePips, 0) }} / SL {{ fmt(nextTradePips / rr, 0) }} pips</template>
+                    <template v-if="nextTradeDollars > 0"> · risk <strong class="redTrade">−{{ fmt(nextTradeDollars / rr) }}</strong></template> —
+                    Lot, TP and SL (RR 1:{{ fmt(rr, 2) }}) are worked out from this target and filled in on
                     <a href="/live">Live → Place Order</a>. Set <strong>Lot size</strong> above to override the starting lot.
                 </p>
 
@@ -731,6 +745,7 @@ watch([projection, tracker, goal, activeTab], async ([p, , , tab]) => {
                                     <th class="text-end">Target Profit</th>
                                     <th class="text-end">Lot</th>
                                     <th class="text-end">TP / SL pips</th>
+                                    <th class="text-end">Risk</th>
                                     <th class="text-end">Target Closing</th>
                                     <th>Actual Trade</th>
                                     <th class="text-end">Actual Bal</th>
@@ -761,8 +776,9 @@ watch([projection, tracker, goal, activeTab], async ([p, , , tab]) => {
                                     </td>
                                     <td class="text-end lotCell">{{ r.lot != null ? fmt(r.lot, 2) : '—' }}</td>
                                     <td class="text-end">
-                                        {{ r.tpSlPips != null ? fmt(r.tpSlPips, 0) : '—' }}
+                                        {{ r.tpSlPips != null ? fmt(r.tpSlPips, 0) + ' / ' + fmt(r.slPips, 0) : '—' }}
                                     </td>
+                                    <td class="text-end redTrade">{{ r.risk != null ? '−' + fmt(r.risk) : '—' }}</td>
                                     <td class="text-end fw-bold">{{ r.targetClosing != null ? fmt(r.targetClosing) : '—' }}</td>
                                     <td>
                                         <div v-if="r.actual" class="actualCell">
@@ -838,7 +854,7 @@ watch([projection, tracker, goal, activeTab], async ([p, , , tab]) => {
 
                     <p class="txt-small text-muted mt-2 mb-0">
                         Lot scales with target profit (0.01 lot per $10 target when Lot size is blank, or scaled from your starting Lot size).
-                        TP / SL pips = the distance that makes that trade's profit at the lot shown (SL the same distance, RR 1:1).
+                        TP / SL pips = the distance that makes that trade's profit at the lot shown; SL = TP ÷ RR, so Risk = Target Profit ÷ RR (RR 1:{{ fmt(rr, 2) }}).
                     </p>
                 </template>
 

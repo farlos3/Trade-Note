@@ -56,6 +56,8 @@ function blankPlan(id) {
         // contract-size conventions as manual order entry (see addOrder.js).
         symbol: 'XAUUSD',
         lotSize: '',
+        // Reward:risk per trade (1:rr). Blank = 1:1, SL as far as TP.
+        rr: '',
         // Per-trade growth plan fields (used by Trading Plan). Kept separate from
         // dailyPct/dailyAmount/horizonMonths so Plan vs Actual keeps its daily benchmark.
         tradeTargetMode: 'pct',

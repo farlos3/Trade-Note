@@ -52,6 +52,9 @@ const currentBalance = computed(() => {
     return mt5 > 0 ? mt5 : numOrNull(activePlan.value.startBalance)
 })
 const planGoal = computed(() => numOrNull(activePlan.value.goalBalance))
+// First visit (nothing saved) starts from the Per-Trade Plan: its RR, and risk = target % / RR.
+const planRr = numOrNull(activePlan.value.rr) > 0 ? numOrNull(activePlan.value.rr) : null
+const planRisk = props.planPct > 0 ? Math.round((props.planPct / (planRr || 1)) * 100) / 100 : null
 
 const STORAGE_KEY = 'tradenote_risk_sim_v1'
 const saved = (() => { try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || {} } catch { return {} } })()
@@ -69,11 +72,11 @@ const mine = computed(() => {
 })
 
 const p = reactive({
-    riskPct: saved.riskPct ?? 10,
+    riskPct: saved.riskPct ?? (planRisk > 0 && planRisk < 100 ? planRisk : 10),
     dailyLimitPct: saved.dailyLimitPct ?? 30,
     // null = not set yet: filled from the trader's stats / plan goal below
     winRate: saved.winRate ?? null,
-    rr: saved.rr ?? null,
+    rr: saved.rr ?? planRr,
     tradesPerDay: saved.tradesPerDay ?? null,
     goal: saved.goal ?? null,
     enforceLimit: saved.enforceLimit ?? true,
@@ -96,7 +99,12 @@ function pickCustom() {
 }
 
 // Fill from the data once it arrives; after that the inputs are the trader's.
-watch(mine, (m) => { if (p.winRate == null && m) useMyStats() }, { immediate: true })
+watch(mine, (m) => {
+    if (p.winRate != null || !m) return
+    const rr = p.rr
+    useMyStats()
+    if (rr != null) p.rr = rr   // keep the plan's RR
+}, { immediate: true })
 
 const start = computed(() => (
     p.startMode === 'custom' ? numOrNull(p.customStart)

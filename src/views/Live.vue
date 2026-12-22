@@ -157,7 +157,7 @@ const planTarget = computed(() => {
     const tpNum = Number(form.value.tp)
     const typedPips = planTouched.value.tp && tpNum > 0 && entry.value ? Math.abs(tpNum - entry.value) / pipSize : null
     // Nothing typed: size the lot dynamically from the plan target (matching Plan.vue)
-    // and compute the pip distance that makes that lot earn the target -- RR 1:1.
+    // and compute the pip distance that makes that lot earn the target; SL = TP / the plan's RR.
     const customLot = numOrNull(tradingPlan.value.lotSize)
     const baseTargetDollars = planProjection.value?.trades?.[0]?.profit ?? null
     const planLot = planStepLot({
@@ -172,7 +172,8 @@ const planTarget = computed(() => {
     // TP price from the plan distance, at the symbol's precision (pip size / 10).
     const digits = Math.max(0, Math.ceil(-Math.log10(pipSize)) + 1)
     const tp = pips && !typedPips && entry.value ? Number((entry.value + dir * pips * pipSize).toFixed(digits)) : null
-    const slPips = pips
+    const rr = numOrNull(tradingPlan.value.rr) > 0 ? numOrNull(tradingPlan.value.rr) : 1
+    const slPips = pips ? pips / rr : null
     const sl = slPips && entry.value ? Number((entry.value - dir * slPips * pipSize).toFixed(digits)) : null
     return { n: nt.n, dollars: nt.targetDollars, base: nt.baseBalance, pips, lot, belowMin: lot != null && !(lot >= LOT_STEP), tp, slPips, sl }
 })
