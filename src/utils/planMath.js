@@ -352,6 +352,39 @@ export function floorLot(lot) {
 }
 
 /**
+ * Size one plan trade from the trader's minimum SL distance, spending exactly the
+ * planned risk (target / RR): lot = the planned loss over `minSlPips`, floored to
+ * the 0.01 step, then the SL widens to the distance where that lot loses exactly the
+ * planned risk (so SL >= minSlPips and nothing of the risk % is lost to rounding).
+ * TP = SL x RR, so a win makes the target. If even 0.01 lot cannot give minSlPips
+ * (the account is still too small), it trades 0.01 with the shorter SL the risk
+ * affords and flags `shortSl`. Null when the inputs are not usable.
+ */
+/**
+ * The min SL for a balance: the base, or the override set at the highest
+ * $1,000 step (slSteps = { '2000': 1200, ... }) the balance has reached.
+ */
+export function minSlFor(balance, baseSl, slSteps) {
+    let sl = Number(baseSl) > 0 ? Number(baseSl) : null
+    let at = -1
+    for (const [k, v] of Object.entries(slSteps || {})) {
+        if (Number(v) > 0 && balance >= Number(k) && Number(k) > at) { at = Number(k); sl = Number(v) }
+    }
+    return sl
+}
+
+export function lotForSl(targetDollars, minSlPips, rr, symbol) {
+    const r = Number(rr) > 0 ? Number(rr) : 1
+    const risk = Number(targetDollars) / r
+    const perPipPerLot = pipValuePerLot(symbol)
+    const exact = lotForDollars(risk, minSlPips, symbol)
+    if (exact == null || !(perPipPerLot > 0)) return null
+    const lot = Number(Math.max(LOT_STEP, floorLot(exact)).toFixed(2))
+    const slPips = risk / (lot * perPipPerLot)
+    return { lot, slPips, tpPips: slPips * r, shortSl: slPips < Number(minSlPips) - 1e-9 }
+}
+
+/**
  * Default target profit ($) per 1.00 lot when a plan leaves Lot size blank
  * ($10 per 0.01 lot = 1,000 pips on XAUUSD, 100 pips on EURUSD).
  */

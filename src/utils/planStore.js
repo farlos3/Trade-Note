@@ -56,6 +56,9 @@ function blankPlan(id) {
         // contract-size conventions as manual order entry (see addOrder.js).
         symbol: 'XAUUSD',
         lotSize: '',
+        // SL distance (pips) the trader lets a trade run to. Set: lot = risk / (SL x $/pip), TP = SL x RR.
+        slPips: '',
+        slSteps: {},
         // Reward:risk per trade (1:rr). Blank = 1:1, SL as far as TP.
         rr: '',
         // What the trader types: risk per trade, % of balance. The profit target

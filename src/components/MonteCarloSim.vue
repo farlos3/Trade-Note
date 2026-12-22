@@ -82,6 +82,7 @@ function fromSaved(saved) {
         tradesPerDay: saved.tradesPerDay ?? null,
         goal: saved.goal ?? null,
         enforceLimit: saved.enforceLimit ?? true,
+        days: [60, 120, 250, 1000].includes(saved.days) ? saved.days : 60,   // horizon of the simulation, trading days
         startMode: ['plan', 'current', 'custom'].includes(saved.startMode) ? saved.startMode : 'plan',
         customStart: saved.customStart ?? null,
         followPlan: saved.followPlan ?? true,   // off = risk, RR and goal are the trader's own
@@ -184,7 +185,9 @@ const rrRows = computed(() => {
 })
 
 /* ---- Monte Carlo ---- */
-const DAYS = 60
+const HORIZONS = [60, 120, 250, 1000]   // 1000 = run until every path reaches the goal (cap)
+const horizonLabel = (d) => (d === 1000 ? 'All to goal' : `${d}d`)
+const expanded = ref(false)   // chart blown up to the whole screen
 const PATHS = 1000  // every path is drawn; 20 paths alone swung the reach-goal % by +-15
 const mc = ref(null)
 const hoverId = ref(null)    // path under the mouse
@@ -216,7 +219,7 @@ const pathWhy = computed(() => {
 })
 const detailPath = computed(() => (detailId.value != null && mc.value?.paths[detailId.value]) || null)
 function openPath(path) { detailId.value = path ? path.id : null }
-const onKey = (e) => { if (e.key === 'Escape') detailId.value = null }
+const onKey = (e) => { if (e.key !== 'Escape') return; if (detailId.value != null) detailId.value = null; else expanded.value = false }
 const pathRole = (x) => (!mc.value ? '' : x.id === mc.value.best.id ? 'Best' : x.id === mc.value.median.id ? 'Median' : x.id === mc.value.worst.id ? 'Worst' : '')
 function run() {
     if (!ready.value) { mc.value = null; return }
@@ -225,10 +228,10 @@ function run() {
     mc.value = monteCarlo({
         start: start.value, goal: p.goal, winRate: wr.value, riskPct: p.riskPct, rr: p.rr,
         tradesPerDay: p.tradesPerDay, dailyLimitPct: p.enforceLimit ? p.dailyLimitPct : null,
-        days: DAYS, paths: PATHS,
+        days: p.days, paths: PATHS,
     })
 }
-watch(() => [start.value, p.goal, p.winRate, p.riskPct, p.rr, p.tradesPerDay, p.dailyLimitPct, p.enforceLimit], run, { immediate: true })
+watch(() => [start.value, p.goal, p.winRate, p.riskPct, p.rr, p.tradesPerDay, p.dailyLimitPct, p.enforceLimit, p.days], run, { immediate: true })
 const dayLabel = (x) => (x.reachedDay != null ? `${x.reachedDay}d` : 'not reached')
 
 const chartEl = ref(null)
@@ -265,6 +268,8 @@ function render() {
         chart.getZr().on('globalout', () => { mouse.value = null })
     }
     const { paths, best, median, worst } = mc.value
+    // Stop the x axis where the last path ends, so a long horizon all reached early is not blank space.
+    const axisDays = Math.min(p.days, Math.max(...paths.map((x) => x.reachedDay ?? p.days), props.actual.length - 1) + 2)
     const hi = new Map([[best.id, ['#00CA73', 'Best']], [median.id, ['#2f9bff', 'Median']], [worst.id, ['#F6465D', 'Worst']]])
     const ordered = paths.slice().sort((a, b) => (hi.has(a.id) ? 1 : 0) - (hi.has(b.id) ? 1 : 0)) // highlighted paths drawn last, on top
     seriesPathIds = ordered.map((x) => x.id)
@@ -282,7 +287,7 @@ function render() {
     // What actually happened, day by day, on the same axes (only from the plan's own start).
     if (props.actual.length > 1 && p.startMode === 'plan') {
         series.push({
-            type: 'line', name: 'Actual', data: props.actual.slice(0, DAYS + 1), showSymbol: true, symbolSize: 5, silent: true, z: 10,
+            type: 'line', name: 'Actual', data: props.actual.slice(0, p.days + 1), showSymbol: true, symbolSize: 5, silent: true, z: 10,
             lineStyle: { width: 3, color: '#ffffff' }, itemStyle: { color: '#ffffff' },
         })
     }
@@ -299,12 +304,13 @@ function render() {
         backgroundColor: 'transparent',
         animation: false,   // 1,000 lines
         grid: { left: 56, right: 16, top: 16, bottom: 32 },
-        xAxis: { type: 'category', data: Array.from({ length: DAYS + 1 }, (_, i) => i), axisLabel: { color: INK_MUTED, fontSize: 10 }, name: 'trading days', nameLocation: 'middle', nameGap: 22, nameTextStyle: { color: INK_MUTED, fontSize: 10 } },
+        xAxis: { type: 'category', data: Array.from({ length: axisDays + 1 }, (_, i) => i), axisLabel: { color: INK_MUTED, fontSize: 10 }, name: 'trading days', nameLocation: 'middle', nameGap: 22, nameTextStyle: { color: INK_MUTED, fontSize: 10 } },
         yAxis: { type: 'value', scale: true, splitLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } }, axisLabel: { color: INK_MUTED, fontSize: 10, formatter: (v) => fmtCompact(v, 0) } },
         series,
     }, true)
 }
 watch([mc, () => props.actual], () => nextTick(render))
+watch(expanded, () => nextTick(() => chart && chart.resize()))
 const onResize = () => chart && chart.resize()
 onMounted(() => { window.addEventListener('resize', onResize); window.addEventListener('keydown', onKey); nextTick(render) })
 onBeforeUnmount(() => { window.removeEventListener('resize', onResize); window.removeEventListener('keydown', onKey); if (chart) chart.dispose(); chart = null })
@@ -390,7 +396,7 @@ onBeforeUnmount(() => { window.removeEventListener('resize', onResize); window.r
                     </div>
                 </div>
                 <div class="rsTile" v-if="mc">
-                    <div class="rsTileLabel">Monte Carlo ({{ PATHS }} paths, {{ DAYS }}d)</div>
+                    <div class="rsTileLabel">Monte Carlo ({{ PATHS }} paths, {{ p.days }}d)</div>
                     <div class="rsTileValue">{{ fmt(mc.successRate * 100, 0) }}% reach goal</div>
                     <div class="rsTileSub">avg max DD −{{ fmt(mc.avgDD, 1) }}% · worst −{{ fmt(mc.worstDD, 1) }}%</div>
                 </div>
@@ -423,7 +429,7 @@ onBeforeUnmount(() => { window.removeEventListener('resize', onResize); window.r
                 (roughly over 2× Kelly). Below about {{ fmt(edge.kelly * 2, 1) }}% risk it grows; {{ fmt(edge.kelly / 2, 1) }}–{{ fmt(edge.kelly, 1) }}% is the usual range.
             </div>
 
-            <div class="rsSub mt-3" v-if="mc">
+            <div :class="['rsSub', 'mt-3', { rsExpanded: expanded }]" v-if="mc">
                 <div class="rsChartHead">
                     <div class="rsSubTitle">
                         Monte Carlo: Best {{ dayLabel(mc.best) }} · Median {{ dayLabel(mc.median) }} · Worst {{ dayLabel(mc.worst) }}
@@ -432,7 +438,13 @@ onBeforeUnmount(() => { window.removeEventListener('resize', onResize); window.r
                         <label class="txt-small d-flex align-items-center gap-1 mb-0">
                             <input type="checkbox" v-model="p.enforceLimit" /> Stop for the day at the loss limit
                         </label>
+                        <span class="rsSeg" role="group" aria-label="Horizon" title="How many trading days to simulate">
+                            <button v-for="d in HORIZONS" :key="d" type="button" :class="{ active: p.days === d }" v-on:click="p.days = d">{{ horizonLabel(d) }}</button>
+                        </span>
                         <button type="button" class="rsBtn" v-on:click="run">Re-run</button>
+                        <button type="button" class="rsBtn" :title="expanded ? 'Close (Esc)' : 'Full screen'" v-on:click="expanded = !expanded">
+                            <i :class="['uil', expanded ? 'uil-compress-arrows' : 'uil-expand-arrows-alt']"></i>
+                        </button>
                     </div>
                 </div>
                 <div class="rsChartWrap">
@@ -467,7 +479,7 @@ onBeforeUnmount(() => { window.removeEventListener('resize', onResize); window.r
                             </strong>
                             <span class="text-muted"> ({{ shownPath.final >= start ? '+' : '−' }}{{ fmt(Math.abs(shownPath.final - start)) }})</span>
                         </div>
-                        <div><span class="rsTileLabel">Goal</span>{{ shownPath.reachedDay != null ? `reached day ${shownPath.reachedDay}` : `not reached in ${DAYS}d` }}</div>
+                        <div><span class="rsTileLabel">Goal</span>{{ shownPath.reachedDay != null ? `reached day ${shownPath.reachedDay}` : `not reached in ${p.days}d` }}</div>
                         <div><span class="rsTileLabel">Max drawdown</span><span class="redTrade">−{{ fmt(shownPath.maxDD, 1) }}%</span></div>
                         <div><span class="rsTileLabel">Trades</span>{{ shownPath.wins + shownPath.losses }}
                             <span class="text-muted">({{ shownPath.wins }}W / {{ shownPath.losses }}L,
@@ -481,7 +493,7 @@ onBeforeUnmount(() => { window.removeEventListener('resize', onResize); window.r
                         <div class="rsModal" role="dialog" aria-modal="true" :aria-label="`Path #${detailPath.id + 1}`">
                             <div class="rsModalHead">
                                 <span>Path #{{ detailPath.id + 1 }}<span v-if="pathRole(detailPath)" class="text-muted"> ({{ pathRole(detailPath) }})</span>
-                                    · {{ detailPath.reachedDay != null ? `goal on day ${detailPath.reachedDay}` : `goal not reached in ${DAYS}d` }}</span>
+                                    · {{ detailPath.reachedDay != null ? `goal on day ${detailPath.reachedDay}` : `goal not reached in ${p.days}d` }}</span>
                                 <button type="button" class="rsModalClose" aria-label="Close" v-on:click="detailId = null"><i class="uil uil-times"></i></button>
                             </div>
                             <div class="rsModalBody">
@@ -618,6 +630,13 @@ onBeforeUnmount(() => { window.removeEventListener('resize', onResize); window.r
 .rsTable tr.mine td { background: rgba(47, 155, 255, 0.08); }
 .rsChart { width: 100%; height: clamp(280px, 42vh, 420px); }
 .rsChartWrap { position: relative; }
+/* Full screen: the same chart, taller, over the page. */
+.rsExpanded {
+    position: fixed; inset: 1rem; z-index: 1500; margin: 0 !important; overflow-y: auto;
+    background: var(--black-bg-7); border: 1px solid var(--border-strong); border-radius: var(--radius);
+    box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.6);
+}
+.rsExpanded .rsChart { height: calc(100vh - 16rem); }
 .rsTip { position: absolute; z-index: 5; pointer-events: none; white-space: nowrap; padding: 6px 10px; border-radius: 6px;
     background: rgba(20,22,28,0.95); border: 1px solid rgba(255,255,255,0.1); color: rgba(237,240,247,0.92); font-size: 12px; line-height: 1.5; }
 .rsPath { border-top: 1px solid rgba(255, 255, 255, 0.06); margin: 0.5rem 0; padding-top: 0.6rem; font-size: 0.85rem; }

@@ -9,7 +9,7 @@
  */
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { usePlanTracker } from '../utils/usePlanTracker'
-import { numOrNull, pipSizeFor, lotForDollars, floorLot, pipValuePerLot, planStepLot, LOT_STEP, fmt as fmtPlan } from '../utils/planMath'
+import { numOrNull, pipSizeFor, lotForDollars, lotForSl, minSlFor, floorLot, pipValuePerLot, planStepLot, LOT_STEP, fmt as fmtPlan } from '../utils/planMath'
 import { useTwoDecCurrencyFormat } from '../utils/utils'
 import { usePipSize, useDefaultContractSize } from '../utils/addOrder'
 import { useAuthHeaders } from '../utils/apiAuth'
@@ -165,14 +165,18 @@ const planTarget = computed(() => {
         lotSize: customLot > 0 ? customLot : null,
         baseTargetDollars,
     }) || LOT_STEP
-    const autoPips = pipValuePerLot(sym) > 0 ? nt.targetDollars / (planLot * pipValuePerLot(sym)) : null
+    const rr = numOrNull(tradingPlan.value.rr) > 0 ? numOrNull(tradingPlan.value.rr) : 1
+    // The plan's minimum SL wins: lotForSl widens it to spend exactly the risk; TP = SL x RR.
+    const planSl = minSlFor(nt.baseBalance, tradingPlan.value.slPips, tradingPlan.value.slSteps)
+    const sized = planSl > 0 ? lotForSl(nt.targetDollars, planSl, rr, sym) : null
+    const autoPips = sized ? sized.tpPips
+        : pipValuePerLot(sym) > 0 ? nt.targetDollars / (planLot * pipValuePerLot(sym)) : null
     const pips = typedPips || autoPips
     const exact = pips ? lotForDollars(nt.targetDollars, pips, sym) : null
     const lot = exact != null ? floorLot(exact) : null
     // TP price from the plan distance, at the symbol's precision (pip size / 10).
     const digits = Math.max(0, Math.ceil(-Math.log10(pipSize)) + 1)
     const tp = pips && !typedPips && entry.value ? Number((entry.value + dir * pips * pipSize).toFixed(digits)) : null
-    const rr = numOrNull(tradingPlan.value.rr) > 0 ? numOrNull(tradingPlan.value.rr) : 1
     const slPips = pips ? pips / rr : null
     const sl = slPips && entry.value ? Number((entry.value - dir * slPips * pipSize).toFixed(digits)) : null
     return { n: nt.n, dollars: nt.targetDollars, base: nt.baseBalance, pips, lot, belowMin: lot != null && !(lot >= LOT_STEP), tp, slPips, sl }

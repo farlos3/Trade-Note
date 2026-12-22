@@ -88,7 +88,7 @@ export function monteCarlo({
         const series = [start]
         const log = []   // per day: 'W'/'L' per trade, '!' when the loss limit ended the day
         for (let d = 1; d <= days; d++) {
-            if (reachedDay != null) { series.push(null); continue }
+            if (reachedDay != null) break   // the path ends at the goal; no padding, a long horizon stays light
             const dayOpen = bal
             let day = ''
             for (let t = 0; t < perDay; t++) {

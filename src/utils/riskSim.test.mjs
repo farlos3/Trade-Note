@@ -36,7 +36,7 @@ check('without the limit all 5 trades lose', near(noLimit.paths[0].series[1], 10
 // Always win: reaches the goal and stops there.
 const win = monteCarlo({ start: 100, goal: 200, winRate: 1, riskPct: 10, rr: 1, tradesPerDay: 3, days: 10, paths: 3, rand: () => 0 })
 check('all-win paths reach the goal on day 3 (8 trades)', win.paths.every((x) => x.reachedDay === 3))
-check('series ends (null) after the goal', win.paths[0].series[4] === null)
+check('series ends at the goal day', win.paths[0].series.length === 4)
 check('8 wins counted', win.paths[0].wins === 8 && win.paths[0].losses === 0)
 check('day log: limit day reads LL!', lose.paths[0].log[0] === 'LL!' && lose.paths[0].maxLossRun === 2)
 check('day log: WWW, WWW, WW then goal; win run 8', win.paths[0].log.join(',') === 'WWW,WWW,WW' && win.paths[0].maxWinRun === 8)
