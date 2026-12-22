@@ -12,7 +12,7 @@ import { usePlanTracker } from '../utils/usePlanTracker'
 import {
     numOrNull,
     tradesToGoal, dollarsToPips, pipsRealismVerdict,
-    tierRateResolver, planStepLot, lotForSl, minSlFor, fmt, fmtCompact, pnlClass, toneClass,
+    tierRateResolver, planStepLot, lotForSl, fmt, fmtCompact, pnlClass, toneClass,
 } from '../utils/planMath'
 
 /* ---- Top-level sub-tabs inside Trading Plan ---- */
@@ -160,34 +160,15 @@ const nextTradeBasis = computed(() => {
 // One plan trade's size. With an SL distance set: lot from the planned loss over it, TP = SL x RR.
 // Without: the old way, lot scaled from the target and TP/SL backed out of it.
 const slPips = computed(() => (numOrNull(activePlan.value.slPips) > 0 ? numOrNull(activePlan.value.slPips) : null))
-function sizeTrade(targetDollars, opening) {
+function sizeTrade(targetDollars) {
     if (!(targetDollars > 0)) return { lot: null, tpPips: null, slPips: null, shortSl: false }
     const sym = activePlan.value.symbol
-    const minSl = slPips.value ? minSlFor(opening, slPips.value, activePlan.value.slSteps) : null
-    if (minSl) return lotForSl(targetDollars, minSl, rr.value, sym) || { lot: null, tpPips: null, slPips: null, shortSl: false }
+    if (slPips.value) return lotForSl(targetDollars, slPips.value, rr.value, sym) || { lot: null, tpPips: null, slPips: null, shortSl: false }
     const lot = planStepLot({ targetDollars, lotSize: lotSize.value > 0 ? lotSize.value : null, baseTargetDollars: trade1TargetDollars.value })
     const tpPips = lot ? dollarsToPips(targetDollars, sym, lot) : null
     return { lot, tpPips, slPips: tpPips != null ? tpPips / rr.value : null, shortSl: false }
 }
-// Min SL overrides per $1,000 step, set from the warning icon in the trade table.
-const slStepEdit = ref(null)
-const slStepValue = ref('')
-const slStepInput = ref(null)
-function openSlStep(at) {
-    slStepEdit.value = at
-    slStepValue.value = activePlan.value.slSteps?.[at] ?? ''
-    nextTick(() => slStepInput.value?.focus())
-}
-function saveSlStep() {
-    const at = slStepEdit.value
-    const v = Number(slStepValue.value)
-    const steps = { ...(activePlan.value.slSteps || {}) }
-    if (v > 0) steps[at] = v
-    else delete steps[at]
-    activePlan.value.slSteps = steps
-    slStepEdit.value = null
-}
-const nextTradeSize = computed(() => sizeTrade(nextTradeDollars.value, tracker.value.nextTrade?.baseBalance))
+const nextTradeSize = computed(() => sizeTrade(nextTradeDollars.value))
 const nextTradeLot = computed(() => nextTradeSize.value.lot)
 const nextTradePips = computed(() => nextTradeSize.value.tpPips)
 
@@ -207,19 +188,14 @@ const rows = computed(() => {
     const nextN = tracker.value.nextTrade?.n
     const goalHitN = tracker.value.liveGoalStep
 
-    return liveSteps.map((r, i) => {
-        const z = sizeTrade(r.profit, r.opening)
-        // First trade past each $1,000 step: time to review the min SL / rebalance risk.
-        const prev = liveSteps[i - 1]?.opening
-        const rebalanceAt = slPips.value && prev != null && r.opening != null && Math.floor(r.opening / 1000) > Math.floor(prev / 1000)
-            ? Math.floor(r.opening / 1000) * 1000 : null
+    return liveSteps.map((r) => {
+        const z = sizeTrade(r.profit)
         return {
             ...r,
             lot: z.lot,
             tpSlPips: z.tpPips,
             slPips: z.slPips,
             shortSl: z.shortSl,
-            rebalanceAt,
             risk: r.profit > 0 ? r.profit / rr.value : null,
             isNext: r.n === nextN,
             isGoalHit: goal.value > 0 && r.n === goalHitN,
@@ -773,8 +749,7 @@ watch([projection, tracker, goal, activeTab], async ([p, , , tab]) => {
                                     </td>
                                     <td>#{{ r.n }}</td>
                                     <td class="text-end">
-                                        <button v-if="r.rebalanceAt" type="button" class="slStepBtn text-warning me-1" @click="openSlStep(r.rebalanceAt)"
-                                            :title="`Balance passed ${fmt(r.rebalanceAt, 0)}: click to set the Min SL pips from here (now ${fmt(minSlFor(r.rebalanceAt, slPips, activePlan.slSteps), 0)})`"><i class="uil uil-exclamation-triangle"></i></button>{{ r.opening != null ? fmt(r.opening) : '—' }}
+                                        {{ r.opening != null ? fmt(r.opening) : '—' }}
                                     </td>
                                     <td class="text-end">{{ r.ratePct != null ? fmt(r.ratePct, 2) + '%' : '—' }}</td>
                                     <td class="text-end" v-bind:class="r.profit != null ? pnlClass(r.profit) : ''">
@@ -868,7 +843,6 @@ watch([projection, tracker, goal, activeTab], async ([p, , , tab]) => {
                             Minimum SL {{ fmt(slPips, 0) }} pips. Lot = Risk ÷ (min SL × $ per pip), floored to 0.01; the SL then widens until that lot
                             loses exactly the Risk, and TP = SL × RR, so every trade risks the plan's % and a win makes the target.
                             <span class="text-warning">!</span> = the account is still too small for your minimum SL: 0.01 lot with the shorter SL the risk affords.
-                            <i class="uil uil-exclamation-triangle text-warning"></i> = the balance passed another 1,000 (1,000, 2,000, 3,000…): review the Min SL pips and rebalance the risk before this trade. Click it to set a new Min SL from that balance on (blank = keep the one before).
                         </template>
                         <template v-else>
                             Lot scales with target profit (0.01 lot per $10 target when Lot size is blank, or scaled from your starting Lot size).
@@ -906,27 +880,6 @@ watch([projection, tracker, goal, activeTab], async ([p, , , tab]) => {
         <!-- ==================== TAB 2: RISK & LOT SIZE CALCULATOR ==================== -->
         <RiskLotCalculator v-else />
     </div>
-    <Teleport to="body">
-        <div v-if="slStepEdit != null" class="slBackdrop" @click.self="slStepEdit = null" @keydown.esc="slStepEdit = null">
-            <form class="slModal" role="dialog" aria-modal="true" @submit.prevent="saveSlStep">
-                <div class="slModalHead">
-                    <span><i class="uil uil-exclamation-triangle text-warning me-1"></i>Balance passed {{ fmt(slStepEdit, 0) }}</span>
-                    <button type="button" class="slModalClose" aria-label="Close" @click="slStepEdit = null"><i class="uil uil-times"></i></button>
-                </div>
-                <div class="slModalBody">
-                    <p class="txt-small text-muted mb-2">Rebalance the risk: set the Min SL pips used from {{ fmt(slStepEdit, 0) }} on.
-                        Lot is then sized from it so each trade still risks the plan's %. Blank = keep {{ fmt(minSlFor(slStepEdit - 1, slPips, activePlan.slSteps), 0) }} pips.</p>
-                    <label class="planLabel">Min SL pips from {{ fmt(slStepEdit, 0) }}</label>
-                    <input ref="slStepInput" v-model="slStepValue" type="number" min="1" class="form-control"
-                        :placeholder="fmt(minSlFor(slStepEdit - 1, slPips, activePlan.slSteps), 0)" />
-                    <div class="d-flex justify-content-end gap-2 mt-3">
-                        <button type="button" class="btn btn-sm btn-outline-secondary" @click="slStepEdit = null">Cancel</button>
-                        <button type="submit" class="btn btn-sm btn-success">Save</button>
-                    </div>
-                </div>
-            </form>
-        </div>
-    </Teleport>
 </template>
 
 <style scoped>
@@ -1432,15 +1385,4 @@ watch([projection, tracker, goal, activeTab], async ([p, , , tab]) => {
 .tierDel:hover {
     color: #dc2626;
 }
-.slStepBtn {
-    background: none;
-    border: 0;
-    padding: 0;
-    cursor: pointer;
-}
-.slBackdrop { position: fixed; inset: 0; z-index: 2000; background: rgba(0, 0, 0, 0.6); display: flex; align-items: center; justify-content: center; padding: 1rem; }
-.slModal { width: min(420px, 100%); background: var(--black-bg-7); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: 0 18px 50px rgba(0, 0, 0, 0.5); text-align: left; }
-.slModalHead { display: flex; justify-content: space-between; align-items: center; padding: 0.85rem 1rem; font-weight: 700; border-bottom: 1px solid var(--border-subtle); }
-.slModalClose { border: 0; background: transparent; color: var(--white-60); font-size: 1.2rem; }
-.slModalBody { padding: 0.85rem 1rem; }
 </style>

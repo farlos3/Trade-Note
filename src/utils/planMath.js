@@ -360,19 +360,6 @@ export function floorLot(lot) {
  * (the account is still too small), it trades 0.01 with the shorter SL the risk
  * affords and flags `shortSl`. Null when the inputs are not usable.
  */
-/**
- * The min SL for a balance: the base, or the override set at the highest
- * $1,000 step (slSteps = { '2000': 1200, ... }) the balance has reached.
- */
-export function minSlFor(balance, baseSl, slSteps) {
-    let sl = Number(baseSl) > 0 ? Number(baseSl) : null
-    let at = -1
-    for (const [k, v] of Object.entries(slSteps || {})) {
-        if (Number(v) > 0 && balance >= Number(k) && Number(k) > at) { at = Number(k); sl = Number(v) }
-    }
-    return sl
-}
-
 export function lotForSl(targetDollars, minSlPips, rr, symbol) {
     const r = Number(rr) > 0 ? Number(rr) : 1
     const risk = Number(targetDollars) / r

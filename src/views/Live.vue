@@ -9,7 +9,7 @@
  */
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { usePlanTracker } from '../utils/usePlanTracker'
-import { numOrNull, pipSizeFor, lotForDollars, lotForSl, minSlFor, floorLot, pipValuePerLot, planStepLot, LOT_STEP, fmt as fmtPlan } from '../utils/planMath'
+import { numOrNull, pipSizeFor, lotForDollars, lotForSl, floorLot, pipValuePerLot, planStepLot, LOT_STEP, fmt as fmtPlan } from '../utils/planMath'
 import { useTwoDecCurrencyFormat } from '../utils/utils'
 import { usePipSize, useDefaultContractSize } from '../utils/addOrder'
 import { useAuthHeaders } from '../utils/apiAuth'
@@ -167,7 +167,7 @@ const planTarget = computed(() => {
     }) || LOT_STEP
     const rr = numOrNull(tradingPlan.value.rr) > 0 ? numOrNull(tradingPlan.value.rr) : 1
     // The plan's minimum SL wins: lotForSl widens it to spend exactly the risk; TP = SL x RR.
-    const planSl = minSlFor(nt.baseBalance, tradingPlan.value.slPips, tradingPlan.value.slSteps)
+    const planSl = numOrNull(tradingPlan.value.slPips)
     const sized = planSl > 0 ? lotForSl(nt.targetDollars, planSl, rr, sym) : null
     const autoPips = sized ? sized.tpPips
         : pipValuePerLot(sym) > 0 ? nt.targetDollars / (planLot * pipValuePerLot(sym)) : null
