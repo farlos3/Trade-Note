@@ -44,6 +44,19 @@ async function loadList() {
 }
 onBeforeMount(loadList)
 
+// Remounts the open chat after its day is deleted from the list.
+const chatKey = ref(0)
+async function deleteChat(dateUnix) {
+    if (!window.confirm(`Delete the whole chat of ${label(dateUnix)}? Messages and attached charts are removed for good.`)) return
+    try {
+        await axios.delete('/api/daychat', { params: { dateUnix }, headers: useAuthHeaders() })
+        if (dateUnix === selected.value) chatKey.value++
+        await loadList()
+    } catch (e) {
+        listError.value = e?.response?.data?.error || e.message
+    }
+}
+
 // Today is offered at the top even before it has a message.
 const rows = computed(() => {
     const today = dayStart(dayjs().tz(tz()).format('YYYY-MM-DD'))
@@ -62,6 +75,7 @@ const selectedLabel = computed(() => dayjs.unix(selected.value).tz(tz()).format(
         <aside :class="['jcSide', { open: showList }]">
             <div class="jcSideHead">
                 <div class="jcSideTitle">Chats</div>
+                <label class="jcNewLabel"><i class="uil uil-plus me-1"></i>New chat for a day</label>
                 <FpDate mode="date" v-model="pickDate" class="jcPick" />
             </div>
             <div v-if="listError" class="txt-small redTrade px-2">{{ listError }}</div>
@@ -70,7 +84,11 @@ const selectedLabel = computed(() => dayjs.unix(selected.value).tz(tz()).format(
                     :class="['jcRow', { active: c.dateUnix === selected }]" v-on:click="selected = c.dateUnix">
                     <div class="jcRowTop">
                         <span>{{ label(c.dateUnix) }}</span>
-                        <i v-if="c.hasSummary" class="uil uil-clipboard-notes jcSum" title="Has a day summary"></i>
+                        <span>
+                            <i v-if="c.hasSummary" class="uil uil-clipboard-notes jcSum" title="Has a day summary"></i>
+                            <i v-if="c.count" class="uil uil-trash-alt jcDel" title="Delete this chat"
+                                v-on:click.stop="deleteChat(c.dateUnix)"></i>
+                        </span>
                     </div>
                     <div class="jcRowSub">{{ c.count ? (c.title || 'Chart') : 'New chat' }}</div>
                 </button>
@@ -86,7 +104,7 @@ const selectedLabel = computed(() => dayjs.unix(selected.value).tz(tz()).format(
                 </div>
                 <a class="ms-auto txt-small" href="/daily">Back to History</a>
             </div>
-            <DayChat :date-unix="selected" class="jcChat" @changed="loadList" />
+            <DayChat :key="chatKey" :date-unix="selected" class="jcChat" @changed="loadList" />
         </section>
     </div>
 </template>
@@ -110,6 +128,10 @@ const selectedLabel = computed(() => dayjs.unix(selected.value).tz(tz()).format(
 .jcRowTop { display: flex; justify-content: space-between; font-size: 0.86rem; font-weight: 500; }
 .jcRowSub { font-size: 0.76rem; opacity: 0.55; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .jcSum { color: #f5c542; }
+.jcDel { margin-left: 0.4rem; opacity: 0; transition: opacity 0.15s; }
+.jcRow:hover .jcDel, .jcRow.active .jcDel { opacity: 0.55; }
+.jcDel:hover { opacity: 1 !important; color: #F6465D; }
+.jcNewLabel { display: block; font-size: 0.75rem; opacity: 0.65; margin-bottom: 0.25rem; }
 .jcMain {
     flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0;
     border: 1px solid rgba(255, 255, 255, 0.07); border-radius: 0.75rem; background: rgba(255, 255, 255, 0.015);

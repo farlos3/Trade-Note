@@ -976,6 +976,44 @@ const setupApiRoutes = (app) => {
         }
     })
 
+    const deleteDayChatImages = async (msgs) => {
+        if (!r2Enabled) return
+        for (const m of msgs) for (const img of m.images || []) {
+            if (img.key && img.key.startsWith('daychat/')) {
+                try { await r2Client.send(new DeleteObjectCommand({ Bucket: r2Bucket, Key: img.key })) } catch (e) { console.log(` -> daychat image delete failed: ${e.message}`) }
+            }
+        }
+    }
+
+    // Delete one day's whole conversation, or one message of it (?at=<message ISO time>).
+    // Charts it carried are removed from R2 too.
+    app.delete('/api/daychat', requireAuth, async (req, res) => {
+        const dateUnix = Number(req.query.dateUnix)
+        if (!Number.isFinite(dateUnix)) return res.status(400).send({ error: 'dateUnix is required' })
+        try {
+            const chat = await dayChatQuery(req.tradenoteUserId, dateUnix).first({ useMasterKey: true })
+            if (!chat) return res.json({ messages: [] })
+            const messages = chat.get('messages') || []
+            if (req.query.at) {
+                const i = messages.findIndex((m) => m.at === req.query.at)
+                if (i < 0) return res.status(404).send({ error: 'Message not found' })
+                const [gone] = messages.splice(i, 1)
+                await deleteDayChatImages([gone])
+                if (messages.length) {
+                    chat.set('messages', messages)
+                    await chat.save(null, { useMasterKey: true })
+                    return res.json({ messages })
+                }
+            } else {
+                await deleteDayChatImages(messages)
+            }
+            await chat.destroy({ useMasterKey: true })
+            res.json({ messages: [] })
+        } catch (e) {
+            res.status(500).send({ error: e.message })
+        }
+    })
+
     app.post('/api/daychat', requireAuth, express.json({ limit: '30mb' }), async (req, res) => {
         const dateUnix = Number(req.body.dateUnix)
         const action = req.body.action === 'summary' ? 'summary' : 'send'

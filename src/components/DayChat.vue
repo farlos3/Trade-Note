@@ -111,6 +111,16 @@ function grow() {
 }
 watch(draft, () => nextTick(grow))
 const onKey = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); post('send') } }
+async function deleteMessage(m) {
+    if (busy.value || !window.confirm('Delete this message?' + ((m.images || []).length ? ' Its charts are removed too.' : ''))) return
+    try {
+        const { data } = await axios.delete('/api/daychat', { params: { dateUnix: props.dateUnix, at: m.at }, headers: useAuthHeaders() })
+        messages.value = data.messages || []
+        emit('changed')
+    } catch (e) {
+        error.value = e?.response?.data?.error || e.message
+    }
+}
 const timeOf = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '')
 </script>
 
@@ -130,7 +140,9 @@ const timeOf = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: '2-d
                         <a v-for="(img, j) in m.images" :key="j" :href="img.url" target="_blank" rel="noopener"><img :src="img.url" alt="chart" /></a>
                     </div>
                     <div v-if="m.text" class="dcText">{{ m.text }}</div>
-                    <div class="dcTime">{{ m.role === 'ai' ? 'Coach' : 'You' }} · {{ timeOf(m.at) }}<span v-if="m.model"> · {{ m.model }}</span></div>
+                    <div class="dcTime">{{ m.role === 'ai' ? 'Coach' : 'You' }} · {{ timeOf(m.at) }}<span v-if="m.model"> · {{ m.model }}</span>
+                        <i v-if="!m.sending && m.at" class="uil uil-trash-alt dcDel" title="Delete this message"
+                            v-on:click="deleteMessage(m)"></i></div>
                 </div>
                 <div v-if="busy" class="dcMsg ai sending"><div class="dcText">Coach is reading…</div></div>
             </div>
@@ -179,6 +191,9 @@ const timeOf = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: '2-d
 .dcTag { font-size: 0.72rem; font-weight: 700; color: #f5c542; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 0.25rem; }
 .dcText { white-space: pre-wrap; word-break: break-word; }
 .dcTime { font-size: 0.7rem; opacity: 0.5; margin-top: 0.3rem; }
+.dcDel { margin-left: 0.4rem; cursor: pointer; opacity: 0; transition: opacity 0.15s; }
+.dcMsg:hover .dcDel { opacity: 1; }
+.dcDel:hover { color: #F6465D; }
 .dcImgs { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.4rem; }
 .dcImgs img { max-width: min(520px, 100%); max-height: 340px; border-radius: 0.5rem; display: block; }
 .dcComposer { max-width: 860px; width: 100%; margin: 0 auto; padding: 0.5rem 1rem 0.9rem; }
