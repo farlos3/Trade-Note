@@ -188,7 +188,8 @@ const rrRows = computed(() => {
 const HORIZONS = [60, 120, 250, 1000]   // 1000 = run until every path reaches the goal (cap)
 const horizonLabel = (d) => (d === 1000 ? 'All to goal' : `${d}d`)
 const expanded = ref(false)   // chart blown up to the whole screen
-const PATHS = 1000  // every path is drawn; 20 paths alone swung the reach-goal % by +-15
+const PATHS = 10000  // all count toward the stats; 20 paths alone swung the reach-goal % by +-15
+const DRAWN = 1000   // lines on the chart: every 10th path plus Best/Median/Worst (10k lines lag the hover)
 const mc = ref(null)
 const hoverId = ref(null)    // path under the mouse
 const detailId = ref(null)   // path clicked: shown day by day in a popup
@@ -271,7 +272,8 @@ function render() {
     // Stop the x axis where the last path ends, so a long horizon all reached early is not blank space.
     const axisDays = Math.min(p.days, Math.max(...paths.map((x) => x.reachedDay ?? p.days), props.actual.length - 1) + 2)
     const hi = new Map([[best.id, ['#00CA73', 'Best']], [median.id, ['#2f9bff', 'Median']], [worst.id, ['#F6465D', 'Worst']]])
-    const ordered = paths.slice().sort((a, b) => (hi.has(a.id) ? 1 : 0) - (hi.has(b.id) ? 1 : 0)) // highlighted paths drawn last, on top
+    const step = Math.max(1, Math.round(paths.length / DRAWN))
+    const ordered = paths.filter((x) => x.id % step === 0 || hi.has(x.id)).sort((a, b) => (hi.has(a.id) ? 1 : 0) - (hi.has(b.id) ? 1 : 0)) // highlighted paths drawn last, on top
     seriesPathIds = ordered.map((x) => x.id)
     const series = ordered
         .map((x) => {
@@ -396,7 +398,7 @@ onBeforeUnmount(() => { window.removeEventListener('resize', onResize); window.r
                     </div>
                 </div>
                 <div class="rsTile" v-if="mc">
-                    <div class="rsTileLabel">Monte Carlo ({{ PATHS }} paths, {{ p.days }}d)</div>
+                    <div class="rsTileLabel">Monte Carlo ({{ fmt(PATHS, 0) }} paths, {{ p.days }}d)</div>
                     <div class="rsTileValue">{{ fmt(mc.successRate * 100, 0) }}% reach goal</div>
                     <div class="rsTileSub">avg max DD −{{ fmt(mc.avgDD, 1) }}% · worst −{{ fmt(mc.worstDD, 1) }}%</div>
                 </div>
@@ -532,7 +534,7 @@ onBeforeUnmount(() => { window.removeEventListener('resize', onResize); window.r
                     </div>
                 </Teleport>
                 <p class="txt-small text-muted mb-0">
-                    {{ fmt(PATHS, 0) }} random win/loss sequences, all drawn; each at your win rate, compounding {{ p.riskPct }}% of the balance per trade,
+                    {{ fmt(PATHS, 0) }} random win/loss sequences ({{ fmt(DRAWN, 0) }} drawn, Best/Median/Worst always among them; stats use all); each at your win rate, compounding {{ p.riskPct }}% of the balance per trade,
                     {{ p.tradesPerDay }} trades a day; one point per trading day. A path stops once it reaches the goal.
                 </p>
             </div>
