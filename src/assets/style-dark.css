@@ -758,7 +758,7 @@ input:checked+.slider:before {
 .logoDiv {
     border-bottom: 1px solid var(--border-subtle);
     width: 100%;
-    height: 52px;
+    height: 60px; /* match .navbar so the header borders line up */
     padding: 0 1rem;
     font-weight: 700;
     letter-spacing: 0.3px;

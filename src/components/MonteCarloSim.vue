@@ -175,6 +175,7 @@ const dayLabel = (x) => (x.reachedDay != null ? `${x.reachedDay}d` : 'not reache
 
 const chartEl = ref(null)
 let chart = null
+let mouseDay = null
 const INK_MUTED = 'rgba(237,240,247,0.55)'
 const GREY = 'rgba(148,163,184,0.08)'   // faint: 1,000 overlapping lines read as a density cloud
 const idOf = (e) => (typeof e.seriesId === 'string' && e.seriesId.startsWith('p') ? Number(e.seriesId.slice(1)) : null)
@@ -187,6 +188,11 @@ function render() {
         chart.on('mouseover', (e) => { const id = idOf(e); if (id != null) hoverId.value = id })
         chart.on('mouseout', () => { hoverId.value = null })
         chart.on('click', (e) => { const id = idOf(e); if (id != null) pinnedId.value = pinnedId.value === id ? null : id })
+        // Line hover (triggerLineEvent) carries no dataIndex, so read the day from the mouse x.
+        chart.getZr().on('mousemove', (e) => {
+            const d = chart.convertFromPixel({ xAxisIndex: 0 }, [e.offsetX, e.offsetY])
+            mouseDay = Array.isArray(d) ? d[0] : d
+        })
     }
     const { paths, best, median, worst } = mc.value
     const hi = new Map([[best.id, ['#00CA73', 'Best']], [median.id, ['#2f9bff', 'Median']], [worst.id, ['#F6465D', 'Worst']]])
@@ -235,13 +241,20 @@ function render() {
             trigger: 'item', backgroundColor: 'rgba(20,22,28,0.95)', borderColor: 'rgba(255,255,255,0.1)',
             textStyle: { color: 'rgba(237,240,247,0.92)', fontSize: 12 },
             formatter: (i) => {
-                if (i.value == null) return ''
-                const s0 = start.value, pl = i.value - s0
-                const col = pl >= 0 ? '#00CA73' : '#F6465D', sign = pl >= 0 ? '+' : '−'
-                const rows = [`${i.marker}<b>${i.seriesName}</b> · Day ${i.dataIndex}`,
-                    `Balance: <b>${fmt(i.value)}</b>`,
-                    `P/L: <span style="color:${col}">${sign}${fmt(Math.abs(pl))} (${sign}${fmt(Math.abs(pl / s0 * 100), 1)}%)</span>`]
                 const x = mc.value?.paths[idOf(i)]
+                let day = i.dataIndex, val = i.value
+                if (val == null && x && mouseDay != null) {
+                    // day under the mouse; past the path's end (goal hit) use its last point
+                    day = Math.min(Math.max(0, Math.round(mouseDay)), x.series.length - 1)
+                    while (day > 0 && x.series[day] == null) day--
+                    val = x.series[day]
+                }
+                if (val == null) return ''
+                const s0 = start.value, pl = val - s0
+                const col = pl >= 0 ? '#00CA73' : '#F6465D', sign = pl >= 0 ? '+' : '−'
+                const rows = [`${i.marker}<b>${i.seriesName}</b> · Day ${day}`,
+                    `Balance: <b>${fmt(val)}</b>`,
+                    `P/L: <span style="color:${col}">${sign}${fmt(Math.abs(pl))} (${sign}${fmt(Math.abs(pl / s0 * 100), 1)}%)</span>`]
                 if (x) {
                     rows.push(`End: ${fmt(x.final)} · Goal: ${x.reachedDay != null ? `day ${x.reachedDay}` : 'not reached'}`)
                     rows.push(`Max DD: <span style="color:#F6465D">−${fmt(x.maxDD, 1)}%</span> · ${x.wins}W / ${x.losses}L`)
