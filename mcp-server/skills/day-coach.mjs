@@ -5,7 +5,7 @@
 export const MAX_IMAGES_TO_MODEL = 4   // newest chart images sent as pixels; older ones as a text stand-in
 
 /** System prompt: coach role plus that day's own trades, so every reply is grounded in them. */
-export function buildDayCoachPrompt({ day, trades, mode = 'reply' }) {
+export function buildDayCoachPrompt({ day, trades, mode = 'reply', plan = null }) {
   const lines = [
     'You are a trading coach reading ONE day of a trader\'s journal, written as a chat.',
     'The trader sends chart screenshots and explains why they entered, managed or skipped trades.',
@@ -21,6 +21,7 @@ export function buildDayCoachPrompt({ day, trades, mode = 'reply' }) {
     'Plain text only: no Markdown, no asterisks, no hash marks.',
     'P&L is in the account currency: write the number only, never name a currency.',
     'Never repeat a sentence.',
+    'Write dates exactly as given (YYYY-MM-DD); do not convert the year.',
   ]
   if (mode === 'summary') {
     lines.push(
@@ -29,8 +30,10 @@ export function buildDayCoachPrompt({ day, trades, mode = 'reply' }) {
       'What happened',
       'What was done well',
       'What to fix',
+      ...(plan ? ['Against the plan'] : []),
       'One rule for tomorrow',
       'Each section 1-3 short lines. Point to specific trades by time and result where it helps.',
+      'Keep the headings in English; write every line under them in the trader\'s language.',
     )
   } else {
     lines.push(
@@ -44,6 +47,16 @@ export function buildDayCoachPrompt({ day, trades, mode = 'reply' }) {
   }
   lines.push('', `Trading day: ${day}`, `Trades that day (times in the trade timezone, P&L in account currency):`,
     trades.length ? JSON.stringify(trades) : 'none recorded')
+  if (plan) {
+    lines.push('',
+      'The trader\'s Per-Trade Plan, progress on it, and its Monte Carlo (what the plan\'s edge predicts):',
+      JSON.stringify(plan),
+      'Judge the day against it: each trade\'s P&L vs the plan\'s target and risk per trade (a loss bigger than the',
+      'planned risk means the stop was not kept), the win rate vs the one assumed, and whether progress is on pace',
+      'for the Monte Carlo (expected trades to goal, chance to reach it). Use only these numbers; never invent others.',
+      'Turn percentages into amounts with the balance (e.g. 10% risk of 158.40 = 15.84) so the trader sees the gap.',
+      ...(mode === 'summary' ? ['Under "Against the plan" say how closely the day kept to the plan, with numbers.'] : []))
+  }
   return lines.join('\n')
 }
 

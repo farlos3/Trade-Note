@@ -1023,6 +1023,8 @@ const setupApiRoutes = (app) => {
         if (rawImages.length > DAYCHAT_MAX_IMAGES_PER_MESSAGE) return res.status(400).send({ error: `At most ${DAYCHAT_MAX_IMAGES_PER_MESSAGE} images per message` })
         if (action === 'send' && !text && !rawImages.length) return res.status(400).send({ error: 'Write something or attach a chart' })
         const tz = req.body.tz || process.env.TRADENOTE_TZ || 'UTC'
+        // Optional plan + Monte Carlo figures (AI Trade Talk "Read my plan"): a small plain object, capped.
+        const planContext = req.body.plan && typeof req.body.plan === 'object' && JSON.stringify(req.body.plan).length <= 4000 ? req.body.plan : null
         try {
             let chat = await dayChatQuery(req.tradenoteUserId, dateUnix).first({ useMasterKey: true })
             if (!chat) {
@@ -1059,7 +1061,7 @@ const setupApiRoutes = (app) => {
             } else if (messages.length) {
                 const days = await fetchDayDocs({ fromUnix: dateUnix, toUnix: dateUnix + 86400, userId: req.tradenoteUserId, account: req.body.account })
                 const day = new Date(dateUnix * 1000).toLocaleDateString('en-CA', { timeZone: tz })
-                const system = buildDayCoachPrompt({ day, trades: shapeDayTrades(flattenTrades(days), tz), mode: action })
+                const system = buildDayCoachPrompt({ day, trades: shapeDayTrades(flattenTrades(days), tz), mode: action, plan: planContext })
                 const history = action === 'summary' ? [...messages, { role: 'user', text: 'Summarize my day now.' }] : messages
                 const out = await dayChatModel(system, history)
                 if (out.text) {

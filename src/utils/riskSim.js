@@ -84,22 +84,32 @@ export function monteCarlo({
         let maxDD = 0
         let reachedDay = null
         let wins = 0, losses = 0, limitDays = 0
+        let run = 0, maxWinRun = 0, maxLossRun = 0   // run > 0 wins in a row, < 0 losses in a row
         const series = [start]
+        const log = []   // per day: 'W'/'L' per trade, '!' when the loss limit ended the day
         for (let d = 1; d <= days; d++) {
             if (reachedDay != null) { series.push(null); continue }
             const dayOpen = bal
+            let day = ''
             for (let t = 0; t < perDay; t++) {
                 // Skip a trade whose loss would take the day past the limit (matches lossesBeforeLimit).
-                if (dailyLimitPct != null && (dayOpen - bal * (1 - r)) / dayOpen * 100 > dailyLimitPct + 1e-9) { limitDays++; break }
-                if (rand() < winRate) { bal *= 1 + r * rr; wins++ } else { bal *= 1 - r; losses++ }
+                if (dailyLimitPct != null && (dayOpen - bal * (1 - r)) / dayOpen * 100 > dailyLimitPct + 1e-9) { limitDays++; day += '!'; break }
+                if (rand() < winRate) {
+                    bal *= 1 + r * rr; wins++; day += 'W'
+                    run = run > 0 ? run + 1 : 1; maxWinRun = Math.max(maxWinRun, run)
+                } else {
+                    bal *= 1 - r; losses++; day += 'L'
+                    run = run < 0 ? run - 1 : -1; maxLossRun = Math.max(maxLossRun, -run)
+                }
                 if (bal > peak) peak = bal
                 maxDD = Math.max(maxDD, (peak - bal) / peak * 100)
                 if (bal >= goal) break
             }
             series.push(bal)
+            log.push(day)
             if (bal >= goal) reachedDay = d
         }
-        out.push({ id: p, series, final: bal, maxDD, reachedDay, wins, losses, limitDays })
+        out.push({ id: p, series, log, final: bal, maxDD, reachedDay, wins, losses, limitDays, maxWinRun, maxLossRun })
     }
     // Fastest to the goal first, then the highest balance among those that never got there.
     const ranked = [...out].sort((a, b) => {

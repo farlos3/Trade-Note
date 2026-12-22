@@ -8,6 +8,9 @@ import axios from 'axios'
 import { useAuthHeaders } from '../utils/apiAuth'
 import { activeAccount } from '../utils/mt5Accounts'
 import { timeZoneTrade } from '../stores/globals'
+import { activePlan } from '../utils/planStore'
+import { usePlanTracker } from '../utils/usePlanTracker'
+import { buildPlanContext } from '../utils/planContext'
 
 const props = defineProps({ dateUnix: { type: Number, required: true } })
 const emit = defineEmits(['changed'])
@@ -22,6 +25,18 @@ const error = ref('')
 const listEl = ref(null)
 const fileEl = ref(null)
 const inputEl = ref(null)
+
+// "Read my plan": send the Per-Trade Plan, progress and its Monte Carlo with each message,
+// so the coach can say how far the day kept to the plan.
+const PLAN_KEY = 'tradenote_daychat_plan'
+const usePlan = ref(localStorage.getItem(PLAN_KEY) === '1')
+watch(usePlan, (v) => localStorage.setItem(PLAN_KEY, v ? '1' : '0'))
+const { tracker } = usePlanTracker()
+function planContext() {
+    let sim = {}
+    try { sim = JSON.parse(localStorage.getItem(`tradenote_risk_sim_v1:${activePlan.value.id}`)) || {} } catch { /* none saved */ }
+    return buildPlanContext({ plan: activePlan.value, tracker: tracker.value, sim })
+}
 
 const scrollDown = () => nextTick(() => { if (listEl.value) listEl.value.scrollTop = listEl.value.scrollHeight })
 
@@ -79,6 +94,7 @@ async function post(action) {
     busy.value = true
     error.value = ''
     const body = { dateUnix: props.dateUnix, tz: timeZoneTrade.value, account: activeAccount.value, action }
+    if (usePlan.value) body.plan = planContext()
     if (action === 'send') {
         body.text = draft.value
         body.images = pending.value
@@ -169,6 +185,9 @@ const timeOf = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: '2-d
             </div>
             <div class="dcFoot">
                 <span class="text-muted">Enter send · Shift+Enter new line · paste or drop up to {{ MAX_IMAGES }} charts</span>
+                <label class="dcPlanOpt" :title="`Send ${activePlan.name}: targets, progress and its Monte Carlo, so the coach checks the day against the plan`">
+                    <input type="checkbox" v-model="usePlan" /> Read my plan + Monte Carlo
+                </label>
                 <button type="button" class="dcLink" v-on:click="post('summary')" :disabled="busy || !messages.length">
                     <i class="uil uil-clipboard-notes me-1"></i>Summarize day
                 </button>
@@ -221,6 +240,7 @@ const timeOf = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: '2-d
 .dcIcon { background: transparent; opacity: 0.75; }
 .dcIcon:hover { background: rgba(255, 255, 255, 0.08); opacity: 1; }
 .dcSend { background: #2f9bff; color: #fff; }
+.dcPlanOpt { display: inline-flex; align-items: center; gap: 0.3rem; margin: 0 0 0 auto; cursor: pointer; color: var(--white-60); }
 .dcFoot { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; font-size: 0.72rem; margin-top: 0.35rem; padding: 0 0.6rem; }
 .dcLink { background: transparent; color: #f5c542; }
 button:disabled { opacity: 0.45; }

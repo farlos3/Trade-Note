@@ -10,7 +10,7 @@ import { activePlan, addTradeTier, removeTradeTier } from '../utils/planStore'
 import { activeAccount } from '../utils/mt5Accounts'
 import { usePlanTracker } from '../utils/usePlanTracker'
 import {
-    numOrNull, requiredPctPerTrade, requiredAmountPerTrade,
+    numOrNull,
     tradesToGoal, dollarsToPips, pipsRealismVerdict,
     tierRateResolver, planStepLot, fmt, fmtCompact, pnlClass, toneClass,
 } from '../utils/planMath'
@@ -23,7 +23,7 @@ const TABS = [
 ]
 const storedTab = localStorage.getItem('tradenote_plan_tab')
 const activeTab = ref(TABS.some((t) => t.id === storedTab) ? storedTab : 'plan')
-watch(activeTab, (v) => { localStorage.setItem('tradenote_plan_tab', v); if (v === 'plan') streakRisk.value = simSaved().riskPct ?? streakRisk.value })
+watch(activeTab, (v) => localStorage.setItem('tradenote_plan_tab', v))
 
 /* ---- Shared plan projection + live History tracker ---- */
 const {
@@ -88,69 +88,55 @@ const horizonTrades = computed(() => {
     return n != null && n >= 1 ? Math.min(Math.floor(n), 2000) : null
 })
 
-const targetMode = computed({
-    get: () => (activePlan.value.tradeTargetMode === 'amount' ? 'amount' : 'pct'),
-    set: (v) => { activePlan.value.tradeTargetMode = v === 'amount' ? 'amount' : 'pct' },
-})
 const tradePct = computed(() => numOrNull(activePlan.value.tradePct))
-// Risk % shared with the Monte Carlo tab (same localStorage entry), so both show one number.
-const SIM_KEY = 'tradenote_risk_sim_v1'
-const simSaved = () => { try { return JSON.parse(localStorage.getItem(SIM_KEY)) || {} } catch { return {} } }
-// Nothing saved yet: risk = the plan's target % / RR, the same default the Monte Carlo uses.
-const planRiskDefault = () => {
-    const r = tradePct.value / (numOrNull(activePlan.value.rr) > 0 ? numOrNull(activePlan.value.rr) : 1)
-    return r > 0 && r < 100 ? Math.round(r * 100) / 100 : 10
-}
-const streakRisk = ref(simSaved().riskPct ?? planRiskDefault())
-watch(streakRisk, (v) => { if (v > 0 && v < 100) localStorage.setItem(SIM_KEY, JSON.stringify({ ...simSaved(), riskPct: v })) })
-const tradeAmount = computed(() => numOrNull(activePlan.value.tradeAmount))
-const isAmountMode = computed(() => targetMode.value === 'amount')
+const planRr = computed(() => (numOrNull(activePlan.value.rr) > 0 ? numOrNull(activePlan.value.rr) : 1))
+// The trader types risk % per trade; the profit target is risk x RR (stored in tradePct,
+// which the projection, tracker, Live and Monte Carlo read). % of balance only.
+watch(() => [activePlan.value.riskPct, activePlan.value.rr], () => {
+    const pl = activePlan.value
+    const r = numOrNull(pl.riskPct)
+    pl.tradePct = r != null ? String(Math.round(r * planRr.value * 1000) / 1000) : ''
+}, { immediate: true })
+// Real balance at the close of each trading day since the plan started, for the Monte Carlo chart.
+const actualDaily = computed(() => {
+    const trades = tracker.value?.trackedTrades || []
+    if (!(start.value > 0) || !trades.length) return []
+    const byDay = new Map()
+    for (const t of trades) if (t.dateIso) byDay.set(t.dateIso, t.actualBalance)   // chronological: last one wins
+    return [start.value, ...byDay.values()]
+})
+const streakRisk = computed(() => {
+    const r = numOrNull(activePlan.value.riskPct)
+    return r > 0 && r < 100 ? Math.round(r * 100) / 100 : null
+})
 
 const tiers = computed(() => activePlan.value.tradeTiers || [])
 const hasTiers = computed(() =>
     tiers.value.some((t) => t && t.pct !== '' && t.pct != null && Number.isFinite(Number(t.pct))),
 )
-const hasAnyTarget = computed(() =>
-    isAmountMode.value ? tradeAmount.value > 0 : (tradePct.value > 0 || hasTiers.value),
-)
+const hasAnyTarget = computed(() => tradePct.value > 0 || hasTiers.value)
 
 /* Exact trade count to reach goal at the current target (even when horizonTrades differs) */
 const skippedOpen = ref(false)
+// Clear = skip every trade the plan has matched, so it restarts at Trade #1.
+// Reversible: they land in the Skipped strip ("Restore all").
+function clearPlanHistory() {
+    const ids = tracker.value.trackedTrades.flatMap((t) => t.memberIds || [t.id])
+    if (!ids.length || !confirm(`Skip all ${ids.length} trade(s) matched to this plan? The plan restarts at Trade #1. Restore them from the Skipped list.`)) return
+    skipTrades(ids)
+}
+function restoreAllSkipped() {
+    activePlan.value.excludedTradeIds = []
+}
 const goalTradesResult = computed(() => {
     if (!(start.value > 0) || !(goal.value > 0) || !hasAnyTarget.value) return null
     return tradesToGoal({
         start: start.value,
         goal: goal.value,
         pctPerTrade: tradePct.value == null ? 0 : tradePct.value,
-        tradeAmount: isAmountMode.value ? tradeAmount.value : null,
-        tiers: isAmountMode.value ? [] : tiers.value,
+        tiers: tiers.value,
     })
 })
-
-/* Required %/trade and $/trade to hit goal within `horizonTrades` */
-const goalSeek = computed(() => {
-    if (!(start.value > 0) || !(goal.value > 0) || !horizonTrades.value) return null
-    const pctNeeded = requiredPctPerTrade(start.value, goal.value, horizonTrades.value)
-    const amtNeeded = requiredAmountPerTrade(start.value, goal.value, horizonTrades.value)
-    if (pctNeeded == null) return null
-    return {
-        trades: horizonTrades.value,
-        requiredPctPerTrade: pctNeeded,
-        requiredAmountPerTrade: amtNeeded,
-    }
-})
-
-const targetVsGoalSeek = computed(() => {
-    if (!goalSeek.value || isAmountMode.value || !(tradePct.value > 0)) return null
-    const gap = tradePct.value - goalSeek.value.requiredPctPerTrade
-    return { gap, onTrack: gap >= 0 }
-})
-
-function applyGoalSeekToTarget() {
-    if (!goalSeek.value) return
-    targetMode.value = 'pct'
-    activePlan.value.tradePct = Number(goalSeek.value.requiredPctPerTrade.toFixed(3))
-}
 
 /* ---- Pip distance & lot sizing ---- */
 
@@ -158,7 +144,6 @@ const lotSize = computed(() => numOrNull(activePlan.value.lotSize))
 const rr = computed(() => (numOrNull(activePlan.value.rr) > 0 ? numOrNull(activePlan.value.rr) : 1))
 
 const trade1TargetDollars = computed(() => {
-    if (isAmountMode.value) return tradeAmount.value > 0 ? tradeAmount.value : null
     if (!(start.value > 0) || (tradePct.value == null && !hasTiers.value)) return null
     const dollars = start.value * tierRateResolver(tradePct.value, tiers.value)(start.value)
     return dollars > 0 ? dollars : null
@@ -167,7 +152,7 @@ const trade1TargetDollars = computed(() => {
 /* Size the next trade on current live balance once trades have started */
 const nextTradeDollars = computed(() => tracker.value.nextTrade?.targetDollars ?? trade1TargetDollars.value)
 const nextTradeBasis = computed(() => {
-    if (isAmountMode.value || hasTiers.value) return ''
+    if (hasTiers.value) return ''
     const bal = tracker.value.nextTrade?.baseBalance ?? start.value
     if (!(bal > 0) || !(tradePct.value > 0)) return ''
     return `${fmt(tradePct.value, 2)}% of ${fmt(bal, 0)}`
@@ -190,12 +175,6 @@ const trade1PipsNeeded = computed(() => {
     return pips == null ? null : { pips, ...pipsRealismVerdict(pips) }
 })
 
-const goalSeekPipsTrade1 = computed(() => {
-    if (!goalSeek.value || !(start.value > 0) || !(lotSize.value > 0)) return null
-    const t1Dollars = start.value * (goalSeek.value.requiredPctPerTrade / 100)
-    const pips = dollarsToPips(t1Dollars, activePlan.value.symbol, lotSize.value)
-    return pips == null ? null : { pips, ...pipsRealismVerdict(pips) }
-})
 
 const hasActualTrades = computed(() => tracker.value.trackedTrades.length > 0)
 
@@ -431,7 +410,7 @@ watch([projection, tracker, goal, activeTab], async ([p, , , tab]) => {
                 To project future growth from your actual daily pace, see <a href="/forecast">Growth Forecast</a>.
             </p>
 
-            <div class="planInputs mb-3">
+            <div class="planCard planInputs mb-3">
                 <div>
                     <label class="planLabel">Plan start date</label>
                     <FpDate mode="date" class="form-control-sm" placeholder="YYYY-MM-DD" v-model="activePlan.startDate" />
@@ -461,11 +440,6 @@ watch([projection, tracker, goal, activeTab], async ([p, , , tab]) => {
                     <input type="number" min="0" step="0.01" placeholder="e.g. 0.05" class="form-control form-control-sm"
                         v-model="activePlan.lotSize" />
                 </div>
-                <div>
-                    <label class="planLabel">RR (1 : x)</label>
-                    <input type="number" min="0.1" step="0.1" placeholder="1" class="form-control form-control-sm"
-                        v-model="activePlan.rr" />
-                </div>
             </div>
 
             <!-- ---------- Live Progress from History ---------- -->
@@ -488,6 +462,10 @@ watch([projection, tracker, goal, activeTab], async ([p, , , tab]) => {
                         <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="trackerLoading"
                             v-on:click="refreshTracker" title="Refresh closed trades">
                             <i class="uil uil-sync me-1"></i>{{ trackerLoading ? 'Syncing…' : 'Sync' }}
+                        </button>
+                        <button v-if="tracker.tradesTaken" type="button" class="btn btn-sm btn-outline-danger"
+                            v-on:click="clearPlanHistory" title="Skip every trade matched to this plan">
+                            <i class="uil uil-trash-alt me-1"></i>Clear
                         </button>
                         <a href="/daily" class="btn btn-sm btn-outline-secondary">
                             History <i class="uil uil-arrow-right ms-1"></i>
@@ -584,34 +562,32 @@ watch([projection, tracker, goal, activeTab], async ([p, , , tab]) => {
 
             <!-- ---------- Per-Trade Target Projection ---------- -->
             <div class="planCard mb-3">
-                <div class="planCardHead targetHead">
-                    <span class="planCardTitle">Target per trade</span>
-                    <div class="d-flex align-items-center gap-2">
-                        <div class="btn-group btn-group-sm" role="group" aria-label="Target unit">
-                            <button type="button" v-on:click="targetMode = 'pct'"
-                                v-bind:class="['btn', 'btn-sm', !isAmountMode ? 'btn-primary' : 'btn-outline-secondary']">% / trade</button>
-                            <button type="button" v-on:click="targetMode = 'amount'"
-                                v-bind:class="['btn', 'btn-sm', isAmountMode ? 'btn-primary' : 'btn-outline-secondary']">$ / trade</button>
+                <div class="targetHead">
+                    <span class="planCardTitle">Risk &amp; target per trade</span>
+                    <div class="riskEq">
+                        <div class="eqField">
+                            <label class="planLabel">Risk / trade (%)</label>
+                            <input type="number" min="0" step="0.5" placeholder="e.g. 2"
+                                class="form-control form-control-sm" v-model="activePlan.riskPct" title="What a loss costs: the SL" />
                         </div>
-                        <div class="inlineInput" v-if="!isAmountMode">
-                            <label class="planLabel mb-0">Target % per trade</label>
-                            <input type="number" min="0" step="0.5" placeholder="e.g. 3"
-                                class="form-control form-control-sm" v-model="activePlan.tradePct" />
+                        <span class="eqOp">×</span>
+                        <div class="eqField eqRr">
+                            <label class="planLabel">RR (1 : x)</label>
+                            <input type="number" min="0.1" step="0.1" placeholder="1" class="form-control form-control-sm"
+                                v-model="activePlan.rr" title="Reward per 1 of risk: moves the target" />
                         </div>
-                        <div class="inlineInput" v-else>
-                            <label class="planLabel mb-0">Target $ per trade</label>
-                            <input type="number" min="0" step="5" placeholder="e.g. 50"
-                                class="form-control form-control-sm" v-model="activePlan.tradeAmount" />
+                        <span class="eqOp">=</span>
+                        <div class="eqField">
+                            <label class="planLabel">Target / trade</label>
+                            <div class="eqResult" title="What a win makes: risk × RR">
+                                {{ tradePct > 0 ? '+' + fmt(tradePct, 2) + '%' : '—' }}
+                            </div>
                         </div>
                     </div>
                 </div>
 
-                <p v-if="isAmountMode" class="txt-small text-muted mb-0 mt-2">
-                    A flat profit per trade. It does not compound, so each trade adds the same dollar amount.
-                </p>
-
                 <!-- Optional: step the %/trade down as the balance grows -->
-                <div class="tierBlock mt-2" v-if="!isAmountMode">
+                <div class="tierBlock mt-2">
                     <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-1">
                         <span class="txt-small text-muted">
                             <i class="uil uil-layer-group me-1"></i>Step the %/trade down as the balance grows
@@ -713,8 +689,7 @@ watch([projection, tracker, goal, activeTab], async ([p, , , tab]) => {
                             </template>
                             <template v-else>
                                 Each trade:
-                                <code v-if="!isAmountMode">closing = opening × (1 + <span v-if="hasTiers">stepped %</span><span v-else>{{ fmt(tradePct, 2) }}%</span>)</code>
-                                <code v-else>closing = opening + {{ fmt(tradeAmount) }}</code>
+                                <code>closing = opening × (1 + <span v-if="hasTiers">stepped %</span><span v-else>{{ fmt(tradePct, 2) }}%</span>)</code>
                             </template>
                             — {{ rows.length }} step(s) shown<span v-if="hasActualTrades"> · {{ tracker.tradesTaken }} checked off</span>.
                         </span>
@@ -741,7 +716,7 @@ watch([projection, tracker, goal, activeTab], async ([p, , , tab]) => {
                                     <th class="text-center" style="width:3.6rem">Check</th>
                                     <th>Trade</th>
                                     <th class="text-end">Opening</th>
-                                    <th class="text-end" v-if="!isAmountMode">Target %</th>
+                                    <th class="text-end">Target %</th>
                                     <th class="text-end">Target Profit</th>
                                     <th class="text-end">Lot</th>
                                     <th class="text-end">TP / SL pips</th>
@@ -768,9 +743,9 @@ watch([projection, tracker, goal, activeTab], async ([p, , , tab]) => {
                                         <span v-else-if="r.isNext" class="stepNextBadge">NEXT</span>
                                         <span v-else class="text-muted opacity-50">·</span>
                                     </td>
-                                    <td><span class="dayNum">#{{ r.n }}</span>Trade {{ r.n }}</td>
+                                    <td>#{{ r.n }}</td>
                                     <td class="text-end">{{ r.opening != null ? fmt(r.opening) : '—' }}</td>
-                                    <td class="text-end" v-if="!isAmountMode">{{ r.ratePct != null ? fmt(r.ratePct, 2) + '%' : '—' }}</td>
+                                    <td class="text-end">{{ r.ratePct != null ? fmt(r.ratePct, 2) + '%' : '—' }}</td>
                                     <td class="text-end" v-bind:class="r.profit != null ? pnlClass(r.profit) : ''">
                                         {{ r.profit != null ? '+' + fmt(r.profit) : '—' }}
                                     </td>
@@ -791,7 +766,7 @@ watch([projection, tracker, goal, activeTab], async ([p, , , tab]) => {
                                                 :title="groupBreakdownTitle(r.actual)">
                                                 ×{{ r.actual.groupCount }}
                                             </span>
-                                            <span class="actualDate">{{ r.actual.dateIso }}</span>
+                                            <span class="actualDate" :title="r.actual.dateIso">{{ r.actual.dateIso.slice(5) }}</span>
                                             <span v-bind:class="pnlClass(r.actual.net)" class="fw-semibold">
                                                 {{ r.actual.net >= 0 ? '+' : '' }}{{ fmt(r.actual.net) }}
                                             </span>
@@ -841,6 +816,10 @@ watch([projection, tracker, goal, activeTab], async ([p, , , tab]) => {
                         <button type="button" class="btn btn-link btn-sm p-0 txt-small" v-on:click="skippedOpen = !skippedOpen">
                             {{ skippedOpen ? 'Hide' : 'Show' }}
                         </button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary ms-auto" v-on:click="restoreAllSkipped"
+                            title="Put every skipped trade back into the plan">
+                            <i class="uil uil-redo me-1"></i>Restore all
+                        </button>
                         <div v-if="skippedOpen" class="skippedList">
                             <button v-for="ex in tracker.excludedTrades" :key="ex.id" type="button"
                                 class="skippedChip" title="Click to restore to plan count"
@@ -868,93 +847,9 @@ watch([projection, tracker, goal, activeTab], async ([p, , , tab]) => {
                 </div>
             </div>
 
-            <!-- ---------- Goal seek (per trade) ---------- -->
-            <div class="planCard">
-                <div class="planCardHead goalSeekHead">
-                    <span class="planCardTitle">Goal seek — how many trades or what % per trade?</span>
-                    <div class="goalSeekInputs">
-                        <div class="inlineInput">
-                            <label class="planLabel mb-0">Within trades</label>
-                            <input type="number" min="1" max="2000" step="1" placeholder="e.g. 50"
-                                class="form-control form-control-sm" v-model="activePlan.horizonTrades" />
-                        </div>
-                        <div class="inlineInput">
-                            <label class="planLabel mb-0">Goal balance</label>
-                            <input type="number" min="0" step="100" placeholder="e.g. 10000"
-                                class="form-control form-control-sm" v-model="activePlan.goalBalance" />
-                        </div>
-                    </div>
-                </div>
-
-                <!-- At current target: how many trades to goal -->
-                <p v-if="goalTradesResult" class="goalLine mt-3 mb-0">
-                    <template v-if="goalTradesResult.already">
-                        You're already at or above <strong>{{ fmt(goal, 0) }}</strong>.
-                    </template>
-                    <template v-else>
-                        At your target
-                        (<strong>{{ isAmountMode ? fmt(tradeAmount) + ' / trade' : (hasTiers ? 'stepped % / trade' : fmt(tradePct, 2) + '% / trade') }}</strong>),
-                        you reach <strong>{{ fmt(goal, 0) }}</strong> from <strong>{{ fmt(start, 0) }}</strong> in
-                        <strong class="greenTrade">{{ goalTradesResult.trades }} trade(s)</strong>
-                        (ending at <strong>{{ fmt(goalTradesResult.finalBalance) }}</strong>).
-                    </template>
-                </p>
-                <p v-else-if="start > 0 && goal > 0 && hasAnyTarget" class="hintLine mb-0">
-                    At your target this goal isn't reached within 2,000 trades.
-                </p>
-
-                <!-- Within N trades: what %/trade is needed -->
-                <template v-if="goalSeek">
-                    <p class="goalLine mt-3 mb-1">
-                        To reach <strong>{{ fmt(goal, 0) }}</strong> from <strong>{{ fmt(start, 0) }}</strong>
-                        within <strong>{{ goalSeek.trades }}</strong> trade(s), you need
-                        <strong class="text-blue">{{ fmt(goalSeek.requiredPctPerTrade, 3) }}% per trade</strong>
-                        <span class="text-muted">(compounded)</span>
-                        <span v-if="goalSeek.requiredAmountPerTrade > 0">
-                            or flat <strong>+${{ fmt(goalSeek.requiredAmountPerTrade) }} / trade</strong>
-                        </span>.
-                    </p>
-
-                    <div class="targetCompareRow mt-2">
-                        <p v-if="targetVsGoalSeek" class="txt-small mb-0"
-                            v-bind:class="targetVsGoalSeek.onTrack ? 'greenTrade' : 'redTrade'">
-                            <i v-bind:class="targetVsGoalSeek.onTrack ? 'uil uil-check-circle' : 'uil uil-arrow-up'"
-                                class="me-1"></i>
-                            Your Target above is <strong>{{ fmt(tradePct, 2) }}%/trade</strong> —
-                            <span v-if="targetVsGoalSeek.onTrack">
-                                {{ fmt(targetVsGoalSeek.gap, 3) }}%/trade ahead of what {{ goalSeek.trades }} trades need.
-                            </span>
-                            <span v-else>
-                                {{ fmt(-targetVsGoalSeek.gap, 3) }}%/trade short of reaching the goal in {{ goalSeek.trades }} trades.
-                            </span>
-                        </p>
-                        <p v-else class="txt-small mb-0 hintLine" style="margin-top:0">
-                            Set a Target % per trade above to compare against this pace.
-                        </p>
-                        <button type="button" class="btn btn-outline-primary btn-sm" v-on:click="applyGoalSeekToTarget">
-                            <i class="uil uil-arrow-up me-1"></i>Apply {{ fmt(goalSeek.requiredPctPerTrade, 3) }}%/trade to Target
-                        </button>
-                    </div>
-
-                    <p v-if="goalSeekPipsTrade1" class="txt-small mt-2 mb-0" v-bind:class="toneClass(goalSeekPipsTrade1.tone)">
-                        <i class="uil uil-info-circle me-1"></i>≈ <strong>{{ fmt(goalSeekPipsTrade1.pips, 0) }} pips on Trade #1</strong>
-                        ({{ activePlan.symbol || 'symbol' }}, {{ fmt(lotSize, 2) }} lot).
-                    </p>
-                </template>
-
-                <div v-if="!goalSeek && !goalTradesResult" class="hintLine">
-                    <span v-if="!(start > 0) || !(goal > 0)">Enter a starting balance and a goal balance.</span>
-                    <span v-else>
-                        Enter <strong>Within trades</strong> (to solve %/trade) or set a <strong>Target per trade</strong> above (to count how many trades it takes).
-                    </span>
-                </div>
-            </div>
-
-            <LossStreakTable v-if="start > 0 && streakRisk > 0 && streakRisk < 100" class="mt-3" :start="start" :risk-pct="streakRisk" :win-rate="tracker?.winRatePct ?? null">
+            <LossStreakTable v-if="start > 0 && streakRisk" class="mt-3" :start="start" :risk-pct="streakRisk" :win-rate="tracker?.winRatePct ?? null">
                 <template #title-extra>
-                    <span class="ms-2 text-muted fw-normal">risk/trade
-                        <input type="number" min="0.1" max="99" step="0.5" v-model.number="streakRisk"
-                            class="form-control form-control-sm d-inline-block" style="width: 5rem" />%</span>
+                    <span class="ms-2 text-muted fw-normal">= Risk per trade (Target per trade box)</span>
                 </template>
             </LossStreakTable>
 
@@ -965,7 +860,7 @@ watch([projection, tracker, goal, activeTab], async ([p, , , tab]) => {
         </template>
 
         <!-- ==================== TAB: MONTE CARLO (the plan with losses in it) ==================== -->
-        <MonteCarloSim v-else-if="activeTab === 'monte'" :plan-pct="!isAmountMode && !hasTiers && tradePct > 0 ? tradePct : null" />
+        <MonteCarloSim v-else-if="activeTab === 'monte'" :plan-pct="!hasTiers && tradePct > 0 ? tradePct : null" :actual="actualDaily" />
 
         <!-- ==================== TAB 2: RISK & LOT SIZE CALCULATOR ==================== -->
         <RiskLotCalculator v-else />
@@ -1045,6 +940,15 @@ watch([projection, tracker, goal, activeTab], async ([p, , , tab]) => {
 .breakTable {
     font-size: 0.85rem;
 }
+/* One line per row and no sideways scroll: compact cells; only headers may wrap. */
+.breakTable td {
+    white-space: nowrap;
+}
+.breakTable th,
+.breakTable td {
+    padding-left: 0.3rem;
+    padding-right: 0.3rem;
+}
 
 .goalHitRow {
     background-color: rgba(0, 202, 115, 0.08);
@@ -1071,6 +975,7 @@ watch([projection, tracker, goal, activeTab], async ([p, , , tab]) => {
 .tableScroll {
     max-height: 420px;
     overflow-y: auto;
+    overflow-x: hidden;
     border: 1px solid rgba(255, 255, 255, 0.06);
     border-radius: 0.4rem;
 }
@@ -1090,9 +995,15 @@ watch([projection, tracker, goal, activeTab], async ([p, , , tab]) => {
 
 .planInputs {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+    align-items: end;
     gap: 0.75rem;
-    max-width: 1040px;
+}
+/* Labels stay on one line so the inputs line up. */
+.planInputs .planLabel { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* All six inputs on one row once there is room. */
+@media (min-width: 1100px) {
+    .planInputs { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 }
 
 .planLabel {
@@ -1325,7 +1236,8 @@ watch([projection, tracker, goal, activeTab], async ([p, , , tab]) => {
     min-width: min(170px, 100%);
 }
 
-.planCardHead .btn-group .btn {
+.planCardHead .btn-group .btn,
+.targetHead .btn-group .btn {
     padding: 0.5rem 0.8rem;
     background-color: var(--black-bg-7);
     border-color: var(--border-strong);
@@ -1334,12 +1246,14 @@ watch([projection, tracker, goal, activeTab], async ([p, , , tab]) => {
     transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
 }
 
-.planCardHead .btn-group .btn:hover {
+.planCardHead .btn-group .btn:hover,
+.targetHead .btn-group .btn:hover {
     color: var(--white-87);
     background-color: var(--surface-hover);
 }
 
-.planCardHead .btn-group .btn.btn-primary {
+.planCardHead .btn-group .btn.btn-primary,
+.targetHead .btn-group .btn.btn-primary {
     background-color: var(--accent-soft);
     border-color: var(--accent);
     color: var(--accent);
@@ -1347,11 +1261,29 @@ watch([projection, tracker, goal, activeTab], async ([p, , , tab]) => {
     z-index: 1;
 }
 
-/* Title and controls centred on one line: the label used to sit above the input, which
-   made the header tall and left empty space above the title. Label now sits beside it. */
 .targetHead {
+    /* Title left, the compact Risk × RR = Target row right. */
+    display: flex;
+    flex-wrap: wrap;
     align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
+    padding-bottom: 0.75rem;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 }
+.riskEq { --eqH: 31px; display: flex; align-items: end; gap: 0.45rem; flex-wrap: wrap; }
+.riskEq .planLabel { font-size: 0.62rem; margin-bottom: 0.1rem; }
+.riskEq .form-control { height: var(--eqH); padding: 0 0.5rem; font-size: 0.85rem; }
+.eqField { width: 6rem; }
+.eqRr { width: 4.6rem; }
+.eqOp { font-size: 0.9rem; color: var(--white-60); height: var(--eqH); display: flex; align-items: center; }
+.eqResult {
+    font-size: 0.85rem; height: var(--eqH); display: flex; align-items: center; padding: 0 0.5rem;
+    border-radius: 0.4rem; border: 1px solid rgba(0, 202, 115, 0.35); background: rgba(0, 202, 115, 0.08);
+    color: #00CA73; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.riskEq .btn-group { height: var(--eqH); }
+.riskEq .btn-group .btn { padding: 0 0.6rem; font-size: 0.8rem; display: flex; align-items: center; }
 
 .targetHead .inlineInput {
     display: flex;
@@ -1364,36 +1296,6 @@ watch([projection, tracker, goal, activeTab], async ([p, , , tab]) => {
     white-space: nowrap;
 }
 
-/* Title on its own row, the two inputs side by side beneath it (they used to stack in a
-   column on the right, leaving the title stranded at the bottom-left). */
-.goalSeekHead {
-    flex-direction: column;
-    align-items: stretch;
-}
-
-.goalSeekInputs {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 14rem));
-    gap: 0.75rem;
-}
-
-.goalSeekInputs .inlineInput {
-    min-width: 0;
-}
-
-@media (max-width: 480px) {
-    .goalSeekInputs {
-        grid-template-columns: 1fr;
-    }
-}
-
-/* The headline answer reads as a result, not as another paragraph. */
-.goalSeekHead + .goalLine {
-    padding: 0.6rem 0.8rem;
-    border-left: 3px solid var(--accent);
-    border-radius: 0.4rem;
-    background-color: var(--accent-soft);
-}
 
 .goalLine {
     font-size: 0.92rem;

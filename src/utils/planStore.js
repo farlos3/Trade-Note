@@ -58,6 +58,9 @@ function blankPlan(id) {
         lotSize: '',
         // Reward:risk per trade (1:rr). Blank = 1:1, SL as far as TP.
         rr: '',
+        // What the trader types: risk per trade, % of balance. The profit target
+        // tradePct = risk x RR is derived from it (Plan.vue keeps it in step).
+        riskPct: '',
         // Per-trade growth plan fields (used by Trading Plan). Kept separate from
         // dailyPct/dailyAmount/horizonMonths so Plan vs Actual keeps its daily benchmark.
         tradeTargetMode: 'pct',
@@ -119,6 +122,11 @@ function normalize(raw) {
         if (!plan.fixedCosts.length && String(plan.fixedCostMonthly || '').trim()) {
             plan.fixedCosts = [{ id: Date.now() + Math.random(), label: 'Running cost', amount: plan.fixedCostMonthly }]
         }
+        // Plans from before risk was the input: risk = the saved target / RR, so the target is unchanged.
+        const rr = Number(plan.rr) > 0 ? Number(plan.rr) : 1
+        if (!String(plan.riskPct ?? '').trim() && Number(plan.tradePct) > 0) plan.riskPct = String(Math.round((plan.tradePct / rr) * 1000) / 1000)
+        // The $-per-trade mode is gone: every plan is % of balance.
+        plan.tradeTargetMode = 'pct'
         return plan
     })
     return raw
