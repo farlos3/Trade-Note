@@ -234,9 +234,8 @@ const closest = computed(() => (mc.value && p.startMode === 'plan' && props.actu
 // over = how much a loss went past the planned risk (management broke the SL).
 function judge(net, open) {
     const risk = open > 0 ? open * (p.riskPct / 100) : null
-    const R = risk ? net / risk : null
     const over = risk && net < -risk * 1.02 ? -net - risk : 0
-    return { net, risk, R, over, target: risk ? risk * p.rr : null }
+    return { net, risk, over, target: risk ? risk * p.rr : null }
 }
 // Opened the closest path: compare it day by day with the real trades.
 const compareRows = computed(() => {
@@ -266,7 +265,7 @@ const compareSum = computed(() => {
     const days = props.actualDays.length
     const sim = pathDays.value.slice(0, days).flatMap((d) => d.trades)
     const sw = sim.filter((t) => t === 'W').length
-    return { days, overN: overs.length, overSum: overs.reduce((a, t) => a + t.over, 0), worstR: Math.min(0, ...judged.map((t) => t.R ?? 0)),
+    return { days, overN: overs.length, overSum: overs.reduce((a, t) => a + t.over, 0),
         real: { n: nets.length, w, wr: nets.length ? (w / nets.length) * 100 : 0 }, sim: { n: sim.length, w: sw, wr: sim.length ? (sw / sim.length) * 100 : 0 } }
 })
 const pathRole = (x) => (!mc.value ? '' : x.id === mc.value.best.id ? 'Best' : x.id === mc.value.median.id ? 'Median' : x.id === mc.value.worst.id ? 'Worst'
@@ -578,9 +577,9 @@ onBeforeUnmount(() => { window.removeEventListener('resize', onResize); window.r
                                 <template v-if="compareSum.overN">
                                     <i class="uil uil-exclamation-triangle text-warning"></i>
                                     <strong class="redTrade">{{ compareSum.overN }}</strong> loss{{ compareSum.overN > 1 ? 'es' : '' }} went past the plan's risk ({{ p.riskPct }}% of the balance):
-                                    <strong class="redTrade">−{{ fmt(compareSum.overSum) }}</strong> lost beyond the SL in total, worst <strong class="redTrade">{{ fmt(compareSum.worstR, 1) }}R</strong>.
+                                    <strong class="redTrade">−{{ fmt(compareSum.overSum) }}</strong> lost beyond the SL in total.
                                 </template>
-                                <template v-else><i class="uil uil-check-circle greenTrade"></i> No loss went past the plan's risk ({{ p.riskPct }}% of the balance = −1R).</template>
+                                <template v-else><i class="uil uil-check-circle greenTrade"></i> No loss went past the plan's risk ({{ p.riskPct }}% of the balance).</template>
                             </div>
                         </div>
                         <div class="rsDays mt-2">
@@ -595,8 +594,7 @@ onBeforeUnmount(() => { window.removeEventListener('resize', onResize); window.r
                                         <template v-if="d.real">
                                             <td class="text-muted">{{ d.real.date.slice(5) }}</td>
                                             <td><span v-for="(t, i) in d.real.trades" :key="i" :class="['rsAmt', t.net > 0 ? 'greenTrade' : t.net < 0 ? 'redTrade' : 'text-muted']"
-                                                :title="t.risk ? `Plan: risk −${fmt(t.risk)} (1R), target +${fmt(t.target)} (${fmt(p.rr, 2)}R)` : ''">{{ t.net > 0 ? '+' : '' }}{{ fmt(t.net) }}<span
-                                                    v-if="t.R != null" class="text-muted"> ({{ fmt(t.R, 1) }}R)</span><span v-if="t.over" class="rsOver"
+                                                :title="t.risk ? `Plan: risk −${fmt(t.risk)}, target +${fmt(t.target)}` : ''">{{ t.net > 0 ? '+' : '' }}{{ fmt(t.net) }}<span v-if="t.over" class="rsOver"
                                                     :title="`Lost ${fmt(t.over)} more than the planned risk ${fmt(t.risk)}`"> <i class="uil uil-exclamation-triangle"></i>+{{ fmt(t.over) }} over</span></span></td>
                                             <td :class="d.real.pnl >= 0 ? 'greenTrade' : 'redTrade'">{{ d.real.pnl >= 0 ? '+' : '' }}{{ fmt(d.real.pnl) }}</td>
                                             <td>{{ fmt(d.real.close) }}</td>
@@ -614,8 +612,7 @@ onBeforeUnmount(() => { window.removeEventListener('resize', onResize); window.r
                                 </tbody>
                             </table>
                         </div>
-                        <div class="txt-small text-muted mt-1">Gap = real balance − simulated balance at the end of that day. R = the trade's P/L ÷ the plan's risk on that trade's opening balance
-                            ({{ p.riskPct }}%): a loss should stop at −1R, a win aims for +{{ fmt(p.rr, 2) }}R. <i class="uil uil-exclamation-triangle text-warning"></i> = the loss went past −1R, with the extra amount lost.</div>
+                        <div class="txt-small text-muted mt-1">Gap = real balance − simulated balance at the end of that day. <i class="uil uil-exclamation-triangle text-warning"></i> = the loss went past the plan's risk ({{ p.riskPct }}% of that trade's opening balance), with the extra amount lost.</div>
                         </template>
                         <div v-else class="rsDays mt-2">
                             <table class="rsTable">
@@ -775,7 +772,7 @@ onBeforeUnmount(() => { window.removeEventListener('resize', onResize); window.r
 .rsModalBody { padding: 0.85rem 1rem; overflow-y: auto; }
 .rsWL { display: inline-block; width: 1.3rem; text-align: center; margin-right: 2px; border-radius: 3px; font-size: 0.72rem; font-weight: 700; }
 .rsWL.w { background: rgba(0, 202, 115, 0.18); color: #00CA73; }
-.rsOver { color: #f5c542; font-weight: 600; }
+.rsOver { color: #f5c542; font-weight: 600; margin-left: 0.25rem; }
 .rsModalWide { width: min(1100px, 100%); }
 .rsAmt { display: inline-block; margin-right: 0.45rem; font-variant-numeric: tabular-nums; }
 .rsCompare th { text-align: left; white-space: nowrap; }
