@@ -128,3 +128,25 @@ export function monteCarlo({
         worstDD: Math.max(...out.map((x) => x.maxDD)),
     }
 }
+
+/**
+ * The simulated path that tracks the real balance most closely, and where the
+ * real balance stands among all paths. actual[0] is the start, actual[d] the
+ * balance after day d. Distance = mean squared log-ratio over the days both
+ * have (a path that already hit the goal keeps its last value).
+ * Returns null with fewer than 2 actual points.
+ */
+export function closestPath(paths, actual) {
+    const n = actual.length - 1
+    if (!(n >= 1) || !paths.length) return null
+    const at = (x, d) => x.series[Math.min(d, x.series.length - 1)]
+    let best = null, bestErr = Infinity
+    for (const x of paths) {
+        let err = 0
+        for (let d = 1; d <= n; d++) err += Math.log(Math.max(at(x, d), 1e-9) / Math.max(actual[d], 1e-9)) ** 2
+        if (err < bestErr) { bestErr = err; best = x }
+    }
+    const now = actual[n]
+    const below = paths.filter((x) => at(x, n) < now).length
+    return { path: best, day: n, actual: now, sim: at(best, n), aheadPct: (below / paths.length) * 100 }
+}

@@ -11,7 +11,7 @@ import axios from 'axios'
 import dayjs from 'dayjs'
 import utc from 'dayjs/plugin/utc.js'; dayjs.extend(utc)
 import timezone from 'dayjs/plugin/timezone.js'; dayjs.extend(timezone)
-import { expectancyR, breakEvenWinRate, kellyPct, tradesToGoal, growthPerTrade, lossStreakDD, lossesBeforeLimit, monteCarlo } from '../utils/riskSim'
+import { expectancyR, breakEvenWinRate, kellyPct, tradesToGoal, growthPerTrade, lossStreakDD, lossesBeforeLimit, monteCarlo, closestPath } from '../utils/riskSim'
 import { fmt, fmtCompact, numOrNull } from '../utils/planMath'
 import LossStreakTable from './LossStreakTable.vue'
 import { activePlan } from '../utils/planStore'
@@ -221,7 +221,11 @@ const pathWhy = computed(() => {
 const detailPath = computed(() => (detailId.value != null && mc.value?.paths[detailId.value]) || null)
 function openPath(path) { detailId.value = path ? path.id : null }
 const onKey = (e) => { if (e.key !== 'Escape') return; if (detailId.value != null) detailId.value = null; else expanded.value = false }
-const pathRole = (x) => (!mc.value ? '' : x.id === mc.value.best.id ? 'Best' : x.id === mc.value.median.id ? 'Median' : x.id === mc.value.worst.id ? 'Worst' : '')
+// The simulated path nearest to what really happened (plan start only, like the Actual line).
+const closest = computed(() => (mc.value && p.startMode === 'plan' && props.actual.length > 1
+    ? closestPath(mc.value.paths, props.actual.slice(0, p.days + 1)) : null))
+const pathRole = (x) => (!mc.value ? '' : x.id === mc.value.best.id ? 'Best' : x.id === mc.value.median.id ? 'Median' : x.id === mc.value.worst.id ? 'Worst'
+    : x.id === closest.value?.path.id ? 'Closest to actual' : '')
 function run() {
     if (!ready.value) { mc.value = null; return }
     hoverId.value = null
@@ -272,6 +276,7 @@ function render() {
     // Stop the x axis where the last path ends, so a long horizon all reached early is not blank space.
     const axisDays = Math.min(p.days, Math.max(...paths.map((x) => x.reachedDay ?? p.days), props.actual.length - 1) + 2)
     const hi = new Map([[best.id, ['#00CA73', 'Best']], [median.id, ['#2f9bff', 'Median']], [worst.id, ['#F6465D', 'Worst']]])
+    if (closest.value && !hi.has(closest.value.path.id)) hi.set(closest.value.path.id, ['#ff9f43', 'Closest to actual'])
     const step = Math.max(1, Math.round(paths.length / DRAWN))
     const ordered = paths.filter((x) => x.id % step === 0 || hi.has(x.id)).sort((a, b) => (hi.has(a.id) ? 1 : 0) - (hi.has(b.id) ? 1 : 0)) // highlighted paths drawn last, on top
     seriesPathIds = ordered.map((x) => x.id)
@@ -471,7 +476,14 @@ onBeforeUnmount(() => { window.removeEventListener('resize', onResize); window.r
                             <button type="button" v-on:click="openPath(mc.best)">Best</button>
                             <button type="button" v-on:click="openPath(mc.median)">Median</button>
                             <button type="button" v-on:click="openPath(mc.worst)">Worst</button>
+                            <button v-if="closest" type="button" v-on:click="openPath(closest.path)">Closest to actual</button>
                         </span>
+                    </div>
+                    <div v-if="closest" class="txt-small mb-2">
+                        <span style="color: #ff9f43">●</span> Day {{ closest.day }}: your real balance {{ fmt(closest.actual) }} is ahead of
+                        <strong>{{ fmt(closest.aheadPct, 0) }}%</strong> of the {{ fmt(PATHS, 0) }} paths.
+                        Closest path: #{{ closest.path.id + 1 }} ({{ fmt(closest.sim) }} that day,
+                        {{ closest.path.reachedDay != null ? `goal on day ${closest.path.reachedDay}` : `goal not reached in ${p.days}d` }}).
                     </div>
                     <div class="rsPathGrid">
                         <div><span class="rsTileLabel">Start → End</span>{{ fmt(start) }} → <strong>{{ fmt(shownPath.final) }}</strong></div>

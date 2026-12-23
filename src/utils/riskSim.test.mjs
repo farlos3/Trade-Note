@@ -1,5 +1,5 @@
 // Run: node src/utils/riskSim.test.mjs
-import { expectancyR, breakEvenWinRate, kellyPct, growthPerTrade, tradesToGoal, lossStreakDD, lossesToDD, streakChance, lossesBeforeLimit, monteCarlo } from './riskSim.js'
+import { expectancyR, breakEvenWinRate, kellyPct, growthPerTrade, tradesToGoal, lossStreakDD, lossesToDD, streakChance, lossesBeforeLimit, monteCarlo, closestPath } from './riskSim.js'
 
 let failures = 0
 const check = (name, cond) => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}`); if (!cond) failures++ }
@@ -49,4 +49,12 @@ check('2 trades, k=2: chance = q^2', near(streakChance(2, 0.4, 2), 0.16))
 check('3 trades, k=2: 2q^2 - q^3', near(streakChance(3, 0.4, 2), 2 * 0.16 - 0.064))
 
 if (failures) { console.log(`\n${failures} FAILED`); process.exit(1) }
+// Closest path to the real balance
+{
+    const paths = [{ id: 0, series: [100, 50, 25] }, { id: 1, series: [100, 110, 120] }, { id: 2, series: [100, 200] }]
+    const c = closestPath(paths, [100, 108, 125])
+    check('closest path tracks the actual balance', c.path.id === 1 && c.day === 2)
+    check('ahead of the paths below it (goal path keeps its last value)', Math.abs(c.aheadPct - 200 / 3) < 1e-9)
+    check('closest path: needs 2 actual points', closestPath(paths, [100]) === null)
+}
 console.log('\nALL PASSED')
