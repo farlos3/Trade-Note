@@ -105,6 +105,20 @@ const actualDaily = computed(() => {
     for (const t of trades) if (t.dateIso) byDay.set(t.dateIso, t.actualBalance)   // chronological: last one wins
     return [start.value, ...byDay.values()]
 })
+// Same days with each real trade's P/L, for the Monte Carlo "Closest to actual" comparison.
+const actualDays = computed(() => {
+    if (!(start.value > 0)) return []
+    const byDay = new Map()
+    for (const t of tracker.value?.trackedTrades || []) {
+        if (!t.dateIso) continue
+        const d = byDay.get(t.dateIso) || { date: t.dateIso, nets: [], close: null }
+        d.nets.push(t.net)
+        d.opens = [...(d.opens || []), t.openingBalance]
+        d.close = t.actualBalance
+        byDay.set(t.dateIso, d)
+    }
+    return [...byDay.values()]
+})
 const streakRisk = computed(() => {
     const r = numOrNull(activePlan.value.riskPct)
     return r > 0 && r < 100 ? Math.round(r * 100) / 100 : null
@@ -875,7 +889,7 @@ watch([projection, tracker, goal, activeTab], async ([p, , , tab]) => {
         </template>
 
         <!-- ==================== TAB: MONTE CARLO (the plan with losses in it) ==================== -->
-        <MonteCarloSim v-else-if="activeTab === 'monte'" :plan-pct="!hasTiers && tradePct > 0 ? tradePct : null" :actual="actualDaily" />
+        <MonteCarloSim v-else-if="activeTab === 'monte'" :plan-pct="!hasTiers && tradePct > 0 ? tradePct : null" :actual="actualDaily" :actual-days="actualDays" />
 
         <!-- ==================== TAB 2: RISK & LOT SIZE CALCULATOR ==================== -->
         <RiskLotCalculator v-else />
