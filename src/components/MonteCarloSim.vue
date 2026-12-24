@@ -585,30 +585,38 @@ onBeforeUnmount(() => { window.removeEventListener('resize', onResize); window.r
                         <div class="rsDays mt-2">
                             <table class="rsTable rsCompare">
                                 <thead>
-                                    <tr><th rowspan="2">Day</th><th colspan="4">Real</th><th colspan="3" style="color: #ff9f43">Simulated (path #{{ detailPath.id + 1 }})</th><th rowspan="2">Gap</th></tr>
-                                    <tr><th>Date</th><th>Trades P/L</th><th>Day P/L</th><th>Balance</th><th>Trades P/L</th><th>Day P/L</th><th>Balance</th></tr>
+                                    <tr><th>Day</th><th></th><th>Trades P/L</th><th>Day P/L</th><th>Balance</th><th>Gap</th></tr>
                                 </thead>
                                 <tbody>
-                                    <tr v-for="d in compareRows" :key="d.day">
-                                        <td>{{ d.day }}</td>
-                                        <template v-if="d.real">
-                                            <td class="text-muted">{{ d.real.date.slice(5) }}</td>
-                                            <td class="rsTradesCell"><span v-for="(t, i) in d.real.trades" :key="i" :class="['rsAmt', t.net > 0 ? 'greenTrade' : t.net < 0 ? 'redTrade' : 'text-muted']"
-                                                :title="t.risk ? `Plan: risk −${fmt(t.risk)}, target +${fmt(t.target)}` : ''"><span class="rsNum">{{ t.net > 0 ? '+' : '' }}{{ fmt(t.net) }}</span><span v-if="t.over" class="rsOver"
-                                                    :title="`Lost ${fmt(t.over)} more than the planned risk ${fmt(t.risk)}`"> <i class="uil uil-exclamation-triangle"></i>+{{ fmt(t.over) }} over</span></span></td>
-                                            <td :class="d.real.pnl >= 0 ? 'greenTrade' : 'redTrade'">{{ d.real.pnl >= 0 ? '+' : '' }}{{ fmt(d.real.pnl) }}</td>
-                                            <td>{{ fmt(d.real.close) }}</td>
-                                        </template>
-                                        <td v-else colspan="4" class="text-muted">—</td>
-                                        <template v-if="d.sim">
-                                            <td class="rsTradesCell"><span v-for="(v, i) in d.sim.amounts" :key="i" :class="['rsAmt', v > 0 ? 'greenTrade' : 'redTrade']"><span class="rsNum">{{ v > 0 ? '+' : '' }}{{ fmt(v) }}</span></span>
-                                                <span v-if="d.sim.stopped" class="text-muted"> (limit)</span><span v-if="d.sim.goal" class="text-muted"> (goal)</span></td>
-                                            <td :class="d.sim.pnl >= 0 ? 'greenTrade' : 'redTrade'">{{ d.sim.pnl >= 0 ? '+' : '' }}{{ fmt(d.sim.pnl) }}</td>
-                                            <td>{{ fmt(d.sim.close) }}</td>
-                                        </template>
-                                        <td v-else colspan="3" class="text-muted">goal already reached</td>
-                                        <td :class="d.gap == null ? 'text-muted' : d.gap >= 0 ? 'greenTrade' : 'redTrade'">{{ d.gap == null ? '' : (d.gap >= 0 ? '+' : '') + fmt(d.gap) }}</td>
-                                    </tr>
+                                    <template v-for="d in compareRows" :key="d.day">
+                                        <tr class="rsDayStart">
+                                            <td rowspan="2" class="rsDayCell">{{ d.day }}<div v-if="d.real" class="text-muted">{{ d.real.date.slice(5) }}</div></td>
+                                            <td class="rsWho">Real</td>
+                                            <template v-if="d.real">
+                                                <td class="rsTradesCell"><div class="rsChips">
+                                                    <span v-for="(t, i) in d.real.trades" :key="i" :class="['rsAmt', t.net > 0 ? 'greenTrade' : t.net < 0 ? 'redTrade' : 'text-muted']"
+                                                        :title="t.risk ? `Plan: risk −${fmt(t.risk)}, target +${fmt(t.target)}` : ''">{{ t.net > 0 ? '+' : '' }}{{ fmt(t.net) }}<span v-if="t.over" class="rsOver"
+                                                            :title="`Lost ${fmt(t.over)} more than the planned risk ${fmt(t.risk)}`"><i class="uil uil-exclamation-triangle"></i>+{{ fmt(t.over) }}</span></span>
+                                                </div></td>
+                                                <td :class="d.real.pnl >= 0 ? 'greenTrade' : 'redTrade'">{{ d.real.pnl >= 0 ? '+' : '' }}{{ fmt(d.real.pnl) }}</td>
+                                                <td>{{ fmt(d.real.close) }}</td>
+                                            </template>
+                                            <td v-else colspan="3" class="text-muted rsTradesCell">no trades yet</td>
+                                            <td rowspan="2" :class="['rsGapCell', d.gap == null ? 'text-muted' : d.gap >= 0 ? 'greenTrade' : 'redTrade']">{{ d.gap == null ? '' : (d.gap >= 0 ? '+' : '') + fmt(d.gap) }}</td>
+                                        </tr>
+                                        <tr>
+                                            <td class="rsWho" style="color: #ff9f43">Sim</td>
+                                            <template v-if="d.sim">
+                                                <td class="rsTradesCell"><div class="rsChips">
+                                                    <span v-for="(v, i) in d.sim.amounts" :key="i" :class="['rsAmt', v > 0 ? 'greenTrade' : 'redTrade']">{{ v > 0 ? '+' : '' }}{{ fmt(v) }}</span>
+                                                    <span v-if="d.sim.stopped" class="text-muted">(limit)</span><span v-if="d.sim.goal" class="text-muted">(goal)</span>
+                                                </div></td>
+                                                <td :class="d.sim.pnl >= 0 ? 'greenTrade' : 'redTrade'">{{ d.sim.pnl >= 0 ? '+' : '' }}{{ fmt(d.sim.pnl) }}</td>
+                                                <td>{{ fmt(d.sim.close) }}</td>
+                                            </template>
+                                            <td v-else colspan="3" class="text-muted rsTradesCell">goal already reached</td>
+                                        </tr>
+                                    </template>
                                 </tbody>
                             </table>
                         </div>
@@ -772,12 +780,19 @@ onBeforeUnmount(() => { window.removeEventListener('resize', onResize); window.r
 .rsModalBody { padding: 0.85rem 1rem; overflow-y: auto; }
 .rsWL { display: inline-block; width: 1.3rem; text-align: center; margin-right: 2px; border-radius: 3px; font-size: 0.72rem; font-weight: 700; }
 .rsWL.w { background: rgba(0, 202, 115, 0.18); color: #00CA73; }
-.rsOver { color: #f5c542; font-weight: 600; margin-left: 0.25rem; }
+.rsOver { color: #f5c542; font-weight: 600; margin-left: 0.2rem; font-size: 0.8em; }
 .rsModalWide { width: min(1100px, 100%); }
-.rsAmt { display: inline-block; margin-right: 0.45rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
-/* Every trade amount in a fixed-width slot, left-to-right, so the columns line up across days. */
-.rsCompare td.rsTradesCell { text-align: left; white-space: nowrap; }
-.rsNum { display: inline-block; min-width: 4.6rem; text-align: right; }
+/* Real on top, simulated under it, one day per block; trade amounts wrap in equal slots. */
+.rsCompare th:nth-child(3), .rsCompare td.rsTradesCell { text-align: left; width: 100%; }
+.rsCompare td { vertical-align: top; white-space: nowrap; }
+.rsCompare tr.rsDayStart td { border-top: 1px solid rgba(255, 255, 255, 0.12); }
+.rsCompare tr:not(.rsDayStart) td { border-top: 0; }
+.rsDayCell { font-weight: 600; }
+.rsDayCell div { font-weight: 400; font-size: 0.75rem; }
+.rsWho { text-align: left !important; font-size: 0.75rem; opacity: 0.8; }
+.rsGapCell { vertical-align: middle !important; font-weight: 600; }
+.rsChips { display: flex; flex-wrap: wrap; gap: 0.15rem 0.35rem; white-space: normal; }
+.rsAmt { min-width: 4.4rem; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rsCompare th { text-align: left; white-space: nowrap; }
 .rsWL.l { background: rgba(246, 70, 93, 0.18); color: #F6465D; }
 /* Value and Plan/Current/Custom share one input-height box. */

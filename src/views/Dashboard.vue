@@ -284,6 +284,27 @@ const equitySeries = computed(() => {
     return { dates, equity, deposits, withdrawals }
 })
 
+/* Drawdown from trading only: deposits and withdrawals are taken out of the curve
+   first, so cashing out is not counted as a loss and a top-up does not hide one.
+   Max = deepest peak-to-trough fall; current = how far below the last peak now. */
+const drawdown = computed(() => {
+    const s = equitySeries.value
+    if (!s || !s.equity.length) return null
+    let flow = 0, peak = -Infinity, peakDate = null, peakBal = 0
+    let max = { pct: 0, amt: 0, from: null, to: null }
+    let cur = { pct: 0, amt: 0 }
+    s.equity.forEach((bal, i) => {
+        flow += s.deposits[i] - s.withdrawals[i]
+        const v = bal - flow
+        if (v > peak) { peak = v; peakDate = s.dates[i]; peakBal = bal }
+        const amt = peak - v
+        const pct = peakBal > 0 ? (amt / peakBal) * 100 : 0   // % of the real balance at the peak
+        cur = { pct, amt }
+        if (amt > max.amt) max = { pct, amt, from: peakDate, to: s.dates[i] }
+    })
+    return { max, cur }
+})
+
 // Same hues PlanVsActual.vue uses for its cash-flow annotations: neither is a
 // profit/loss so neither borrows the win/loss red-green.
 const DEPOSIT_COLOR = '#00CA73'
@@ -454,14 +475,14 @@ watch([equitySeries, renderData, showDeposits, showWithdrawals], () => nextTick(
                 </div>
                 <!-- Secondary stats -->
                 <div class="row g-2 mb-3 text-center">
-                    <div class="col-6 col-lg-4 col-xl-2">
+                    <div class="col-6 col-lg-4 col-xl">
                         <div class="dailyCard statCard statCardSub"
                             title="Average time a position was held, not counting market closures (daily break and weekend)">
                             <h5 class="titleWithDesc">{{ tradeStats.avgLength }}</h5>
                             <span class="dashInfoTitle">Avg. Trade Length</span>
                         </div>
                     </div>
-                    <div class="col-6 col-lg-4 col-xl-2">
+                    <div class="col-6 col-lg-4 col-xl">
                         <div class="dailyCard statCard statCardSub">
                             <h5 class="titleWithDesc">
                                 {{ keyStats.profitFactor === null ? (keyStats.wins ? '∞' : '-') : keyStats.profitFactor.toFixed(2) }}
@@ -469,7 +490,16 @@ watch([equitySeries, renderData, showDeposits, showWithdrawals], () => nextTick(
                             <span class="dashInfoTitle">Profit Factor</span>
                         </div>
                     </div>
-                    <div class="col-6 col-lg-4 col-xl-2">
+                    <div class="col-6 col-lg-4 col-xl">
+                        <div class="dailyCard statCard statCardSub"
+                            :title="drawdown && drawdown.max.amt > 0 ? `Max drawdown ${drawdown.max.from} → ${drawdown.max.to}: −${drawdown.max.amt.toFixed(2)}. Now ${drawdown.cur.pct.toFixed(1)}% (−${drawdown.cur.amt.toFixed(2)}) below the last peak. Deposits and withdrawals are left out.` : 'Deepest fall from a balance peak; deposits and withdrawals are left out'">
+                            <h5 class="titleWithDesc" :class="drawdown && drawdown.max.amt > 0 ? 'acctNeg' : ''">
+                                {{ drawdown ? (drawdown.max.amt > 0 ? '−' + drawdown.max.pct.toFixed(1) + '%' : '0%') : '-' }}
+                            </h5>
+                            <span class="dashInfoTitle">Max DD<span v-if="drawdown && drawdown.cur.amt > 0" class="text-muted"> · now −{{ drawdown.cur.pct.toFixed(1) }}%</span></span>
+                        </div>
+                    </div>
+                    <div class="col-6 col-lg-4 col-xl">
                         <div class="dailyCard statCard statCardSub">
                             <h5 class="titleWithDesc acctPos">
                                 {{ tradeStats.longs ? tradeStats.longsWon + '/' + tradeStats.longs : '-' }}
@@ -477,7 +507,7 @@ watch([equitySeries, renderData, showDeposits, showWithdrawals], () => nextTick(
                             <span class="dashInfoTitle"><i class="uil uil-arrow-up me-1 acctPos"></i>Longs Won</span>
                         </div>
                     </div>
-                    <div class="col-6 col-lg-4 col-xl-2">
+                    <div class="col-6 col-lg-4 col-xl">
                         <div class="dailyCard statCard statCardSub">
                             <h5 class="titleWithDesc acctPos">
                                 {{ tradeStats.shorts ? tradeStats.shortsWon + '/' + tradeStats.shorts : '-' }}
@@ -485,13 +515,13 @@ watch([equitySeries, renderData, showDeposits, showWithdrawals], () => nextTick(
                             <span class="dashInfoTitle"><i class="uil uil-arrow-down me-1 acctNeg"></i>Shorts Won</span>
                         </div>
                     </div>
-                    <div class="col-6 col-lg-4 col-xl-2">
+                    <div class="col-6 col-lg-4 col-xl">
                         <div class="dailyCard statCard statCardSub">
                             <h5 class="titleWithDesc">{{ formatLot(tradeStats.minLot) }}</h5>
                             <span class="dashInfoTitle">Minimum Lot</span>
                         </div>
                     </div>
-                    <div class="col-6 col-lg-4 col-xl-2">
+                    <div class="col-6 col-lg-4 col-xl">
                         <div class="dailyCard statCard statCardSub">
                             <h5 class="titleWithDesc">{{ formatLot(tradeStats.maxLot) }}</h5>
                             <span class="dashInfoTitle">Maximum Lot</span>
