@@ -46,4 +46,12 @@ if [[ -z "$PY" ]]; then
 fi
 
 cd "$ROOT_DIR" || exit 1
+# Run by hand in a terminal: show the output too and say how it ended. The
+# scheduler has no terminal, so it still writes to the log only.
+if [[ -t 1 ]]; then
+  "$PY" "$HERE/mt5_sync.py" "$@" 2>&1 | tee -a "$LOG"
+  rc=${PIPESTATUS[0]}
+  if [[ $rc -eq 0 ]]; then echo "Sync done. (log: $LOG)"; else echo "Sync FAILED (exit $rc). See $LOG"; fi
+  exit $rc
+fi
 "$PY" "$HERE/mt5_sync.py" "$@" >> "$LOG" 2>&1
