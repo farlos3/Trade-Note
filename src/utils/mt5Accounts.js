@@ -2,7 +2,11 @@
  * Account profiles: which ONE account the whole app is about right now.
  *
  * Every page -- trades, statistics, balance, equity, notes -- answers for the
- * active account and nothing else. There is deliberately no "all accounts" mode:
+ * active account and nothing else. ALL_ACCOUNTS (picked in the top bar) is the one
+ * exception, added on the trader's request: activeAccount is then '' -- which the
+ * API and daily.js already read as "no account filter" -- the trade filter holds
+ * every label, and balances/cash flows are summed. The caveat below still holds
+ * for what that view shows; without the explicit choice there is no "all" mode:
  * two accounts' numbers added together describe a trader who does not exist, and
  * the behaviour patterns built on sequence (revenge trading, size tilt) are
  * actively wrong across accounts, because a loss on one and an entry on the other
@@ -34,6 +38,13 @@
 import { computed } from 'vue'
 import Parse from 'parse/dist/parse.min.js'
 import { currentUser, selectedAccounts } from '../stores/globals.js'
+
+/** Stored as activeAccount to view every account together. */
+export const ALL_ACCOUNTS = '__all__'
+
+/** True while the top bar shows every account together. */
+export const isAllAccounts = computed(() =>
+    !!currentUser.value && currentUser.value.activeAccount === ALL_ACCOUNTS && accountProfiles.value.length > 1)
 
 /** The trade-filter label for one mt5Accounts entry. */
 export function useMt5AccountLabel(acc) {
@@ -77,6 +88,7 @@ export const accountProfiles = computed(() => {
 export const activeAccount = computed(() => {
     const labels = accountProfiles.value
     if (!labels.length) return ''
+    if (isAllAccounts.value) return ''   // every account: no account filter anywhere
     const stored = currentUser.value && currentUser.value.activeAccount
     if (stored && labels.includes(stored)) return stored
 
@@ -104,7 +116,7 @@ export const activeAccount = computed(() => {
  * caller performs next.
  */
 export async function setActiveAccount(label) {
-    if (!accountProfiles.value.includes(label)) return
+    if (label !== ALL_ACCOUNTS && !accountProfiles.value.includes(label)) return
     const user = Parse.User.current()
     if (!user) return
     user.set('activeAccount', label)
@@ -127,7 +139,7 @@ export async function setActiveAccount(label) {
  */
 export function useApplyActiveAccount() {
     const label = activeAccount.value
-    selectedAccounts.value = label ? [label] : []
+    selectedAccounts.value = isAllAccounts.value ? [...accountProfiles.value] : label ? [label] : []
 }
 
 /** The active account's synced snapshot, or null (e.g. while `Manual` is active). */
@@ -136,21 +148,22 @@ export function useActiveMt5Account() {
     return syncedAccounts().find((a) => useMt5AccountLabel(a) === label) || null
 }
 
-/** Kept as a list for the callers that iterate; it holds 0 or 1 account now. */
+/** Kept as a list for the callers that iterate: 0 or 1 account, or every synced one in ALL_ACCOUNTS. */
 export function useScopedMt5Accounts() {
+    if (isAllAccounts.value) return syncedAccounts()
     const acc = useActiveMt5Account()
     return acc ? [acc] : []
 }
 
 /** Balance of the active account, or null when it has no synced snapshot. */
 export function useScopedMt5Balance() {
-    const acc = useActiveMt5Account()
-    const balance = acc ? Number(acc.balance) : NaN
+    const accs = useScopedMt5Accounts()
+    if (!accs.length) return null
+    const balance = accs.reduce((sum, a) => sum + Number(a.balance), 0)   // every account: the total held
     return Number.isFinite(balance) ? balance : null
 }
 
 /** Dated deposits/withdrawals of the active account. */
 export function useScopedMt5CashFlows() {
-    const acc = useActiveMt5Account()
-    return (acc && Array.isArray(acc.cashFlows)) ? acc.cashFlows : []
+    return useScopedMt5Accounts().flatMap((a) => (Array.isArray(a.cashFlows) ? a.cashFlows : []))
 }

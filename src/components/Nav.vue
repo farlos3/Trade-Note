@@ -8,7 +8,7 @@ import { useWarmTradesCache } from '../utils/trades.js'
 import { statsProfiles, activeStatsProfile, setActiveStatsProfile, addStatsProfile, removeStatsProfile } from '../utils/statsProfile'
 import { pageId, currentUser, renderProfile, screenType, latestVersion } from "../stores/globals"
 import { version } from '../../package.json';
-import { accountProfiles, activeAccount, setActiveAccount, useActiveMt5Account } from '../utils/mt5Accounts'
+import { accountProfiles, activeAccount, setActiveAccount, useActiveMt5Account, ALL_ACCOUNTS, isAllAccounts } from '../utils/mt5Accounts'
 
 /* MODULES */
 import Parse from 'parse/dist/parse.min.js'
@@ -236,7 +236,7 @@ const profileBusy = ref(false)
    changes every query on every page, so a half-switched state is worse than a
    reload. */
 async function pickAccount(label) {
-    if (label === activeAccount.value || profileBusy.value) return
+    if ((label === ALL_ACCOUNTS ? isAllAccounts.value : !isAllAccounts.value && label === activeAccount.value) || profileBusy.value) return
     profileBusy.value = true
     try {
         await setActiveAccount(label)
@@ -450,15 +450,23 @@ function getLatestVersion() {
             <div class="dropdown me-2">
                 <button class="btn btn-sm profileBtn" type="button" data-bs-toggle="dropdown" aria-expanded="false"
                     title="Account profile — which account every page is about, and what its statistics are measured from">
-                    <i class="uil uil-user-circle me-1"></i>{{ accountLogin(activeAccount) || 'No account' }}
+                    <i class="uil uil-user-circle me-1"></i>{{ isAllAccounts ? 'All accounts' : accountLogin(activeAccount) || 'No account' }}
                     <span v-if="activeStatsProfile.id !== 'all'" class="profileBtnSub">{{ activeStatsProfile.name }}</span>
                 </button>
                 <ul class="dropdown-menu dropdown-menu-end statsProfileMenu">
                     <li class="spHeader">Account</li>
+                    <li v-if="accountProfiles.length > 1">
+                        <div class="spRow" v-bind:class="{ on: isAllAccounts }" v-on:click="pickAccount(ALL_ACCOUNTS)"
+                            title="Every account together: trades, statistics and the summed balance">
+                            <i class="spTick uil" v-bind:class="isAllAccounts ? 'uil-check' : ''"></i>
+                            <span class="spName">All accounts</span>
+                            <span class="spFrom">{{ accountProfiles.length }} accounts</span>
+                        </div>
+                    </li>
                     <li v-for="label in accountProfiles" :key="label">
-                        <div class="spRow" v-bind:class="{ on: label === activeAccount }"
+                        <div class="spRow" v-bind:class="{ on: !isAllAccounts && label === activeAccount }"
                             v-on:click="pickAccount(label)">
-                            <i class="spTick uil" v-bind:class="label === activeAccount ? 'uil-check' : ''"></i>
+                            <i class="spTick uil" v-bind:class="!isAllAccounts && label === activeAccount ? 'uil-check' : ''"></i>
                             <span class="spName">{{ accountLogin(label) }}</span>
                             <span class="spFrom">{{ accountServer(label) }}</span>
                         </div>

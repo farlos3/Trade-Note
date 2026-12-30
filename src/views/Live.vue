@@ -15,7 +15,7 @@ import { usePipSize, useDefaultContractSize } from '../utils/addOrder'
 import { useAuthHeaders } from '../utils/apiAuth'
 import { useLiveSnapshots } from '../utils/journalStream'
 import { useGetSetups } from '../utils/setups'
-import { activeAccount } from '../utils/mt5Accounts'
+import { activeAccount, isAllAccounts } from '../utils/mt5Accounts'
 import { currentUser } from '../stores/globals'
 import Parse from 'parse/dist/parse.min.js'
 
@@ -528,7 +528,7 @@ onUnmounted(() => {
                     </div>
                     <div v-else-if="!accountMatches" class="alert alert-danger py-2 txt-small">
                         Terminal is on <strong>{{ terminalAccount }}</strong>, but top-bar account is
-                        <strong>{{ activeAccount || 'none' }}</strong>. Match them before trading.
+                        <strong>{{ isAllAccounts ? 'All accounts' : activeAccount || 'none' }}</strong>. Pick that one account in the top bar before trading.
                     </div>
                     <div v-if="lockLeftMin" class="alert alert-danger py-2 txt-small">
                         <strong>Trading locked for {{ lockLeftMin }} more min.</strong>
