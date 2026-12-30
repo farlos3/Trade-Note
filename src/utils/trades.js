@@ -246,7 +246,12 @@ export async function useGetFilteredTrades(param) {
                     });
                     /* Just use the once that have recreated trades (or else daily was showing last 3 months and only one month with trades data) */
                     if (temp.trades.length > 0) {
-                        filteredTrades.push(temp)
+                        // Two accounts traded the same day (All accounts view): one day, both
+                        // accounts' trades. Two entries with one dateUnix got P&L on the first
+                        // only (findIndex below) and the Calendar crashed on the other.
+                        const sameDay = filteredTrades.find((d) => d.dateUnix == temp.dateUnix)
+                        if (sameDay) sameDay.trades.push(...temp.trades)
+                        else filteredTrades.push(temp)
                     }
                 }
             });
