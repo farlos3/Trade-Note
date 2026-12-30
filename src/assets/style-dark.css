@@ -769,6 +769,8 @@ input:checked+.slider:before {
 .logoDiv span {
     color: #ffffff;
 }
+.logoLink { text-decoration: none; cursor: pointer; }
+.logoLink:hover { opacity: 0.85; }
 
 .logoDiv>p {
     margin: 0;

@@ -19,7 +19,7 @@ const weeklyPlanDue = computed(() => weeklyGate.value === 'review' || weeklyGate
         <span v-if="screenType == 'mobile'">
             <a v-on:click="useToggleMobileMenu"><img src="../assets/sun_full_blue.png" class="logo me-2" />TradeNote</a>
         </span>
-        <span v-else><img src="../assets/sun_full_blue.png" class="logo me-2" />TradeNote</span>
+        <a v-else href="/dashboard" class="logoLink" title="Dashboard"><img src="../assets/sun_full_blue.png" class="logo me-2" />TradeNote</a>
     </div>
     <div id="step2">
         <div class="sideMenuDiv">

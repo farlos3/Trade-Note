@@ -1198,6 +1198,51 @@ def connect(cfg, backend):
 LEG_LOOKBACK_DAYS = 30
 
 
+ARCHIVE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "archive")
+DEAL_FIELDS = ("ticket", "position_id", "time", "type", "entry", "symbol", "volume", "price",
+               "sl", "tp", "profit", "commission", "swap", "fee", "reason", "comment")
+
+
+def archive_history(backend, ai, cashflows):
+    """Keep a local copy of every deal the terminal has ever shown, per account.
+
+    The broker can close an idle account and its history goes with it, so each run
+    merges what the terminal holds now into archive/<login>@<server>.json (deals by
+    ticket, cash flows by time+amount). Nothing is ever removed from it. Failures
+    only log: the archive must never stop a sync."""
+    try:
+        login, server = getattr(ai, "login", 0), getattr(ai, "server", "")
+        if not login:
+            return
+        os.makedirs(ARCHIVE_DIR, exist_ok=True)
+        path = os.path.join(ARCHIVE_DIR, f"{login}@{server}.json")
+        try:
+            with open(path, encoding="utf-8") as f:
+                arch = json.load(f)
+        except (OSError, ValueError):
+            arch = {"account": {"login": login, "server": server}, "deals": {}, "cashflows": {}}
+        before = (len(arch["deals"]), len(arch["cashflows"]))
+        frm = dt.datetime(2000, 1, 1, tzinfo=dt.timezone.utc)
+        to = dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=1)
+        for d in backend.history_deals_get(frm, to) or []:
+            arch["deals"][str(d.ticket)] = {k: getattr(d, k, None) for k in DEAL_FIELDS}
+        for c in cashflows:
+            arch["cashflows"][f"{int(c['t'])}:{round(float(c['amount']), 2)}"] = c
+        arch["account"].update({"currency": getattr(ai, "currency", None),
+                                "balance": float(getattr(ai, "balance", 0) or 0),
+                                "updated_at": int(time.time())})
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(arch, f, ensure_ascii=False, indent=1, default=str)
+        os.replace(tmp, path)
+        added = (len(arch["deals"]) - before[0], len(arch["cashflows"]) - before[1])
+        if any(added):
+            log(f"Archived {added[0]} new deal(s), {added[1]} cash flow(s) -> {path} "
+                f"({len(arch['deals'])} deals kept)")
+    except Exception as e:  # noqa: BLE001 -- the archive is best-effort
+        log(f"Archive skipped: {e}")
+
+
 def fetch_deals(backend, frm, to):
     deals = backend.history_deals_get(frm, to)
     if deals is None:
@@ -1616,6 +1661,8 @@ def main():
             save_state(state)
         else:
             log("Account snapshot unchanged -- not re-pushing.")
+
+        archive_history(backend, ai, cashflows)
 
         deals = fetch_deals(backend, frm, to)
         new_deals = [d for d in deals if d.time > last_deal_unix]

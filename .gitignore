@@ -67,3 +67,5 @@ scripts/claude-bridge.log*
 
 # Personal trading analysis (data + notebook outputs) -- never commit
 notebook/
+# Local archive of every MT5 deal (mt5_sync.py archive_history)
+mt5-sync/archive/
